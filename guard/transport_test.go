@@ -437,17 +437,22 @@ func (s *transportSite) checkPage(t *testing.T) {
 	apiPath, apiToken := s.seal(t, p, p.Time, nonce)
 	checkTransportReply(t, serveTransport(s.routed, s.request(apiPath, apiToken)), p.Nonce, replyKey, 200, "成功")
 
-	// 已配对的浏览器能看到业务页面，但本地 JS 和 CSS 地址应改写，并能保留查询串。
+	// 已配对的浏览器能看到业务页面：上游静态资源保留原始路径，仅注入的 SDK 使用 /~ 别名。
 	full := serveTransport(s.routed, s.getRequest("/"))
-	if full.Code != 200 || !strings.Contains(full.Body.String(), "private-field") || strings.Contains(full.Body.String(), "/app.js") || strings.Contains(full.Body.String(), "/style.css") {
-		t.Fatalf("业务页面未正确改写: %d", full.Code)
+	if full.Code != 200 || !strings.Contains(full.Body.String(), "private-field") || !strings.Contains(full.Body.String(), `src="/app.js"`) || !strings.Contains(full.Body.String(), `href="/style.css?v=2"`) {
+		t.Fatalf("业务页面未保留原始资源路径: %d %s", full.Code, full.Body.String())
 	}
-	// 刷新后服务端应轮换 P，使用旧 Cookie 的全新请求也必须被拒绝。
-	stale, _, staleNonce := s.message("GET", "/api/echo")
-	stalePath, staleToken := s.seal(t, stale, stale.Time, staleNonce)
-	expectTransportEmpty(t, serveTransport(s.routed, s.request(stalePath, staleToken)), 412)
+	// 刷新后旧 P 在滑动窗口内仍可访问 API，但伪造的 GuardP 必须被拒绝。
+	keep, keepKey, keepNonce := s.message("GET", "/api/echo")
+	keepPath, keepToken := s.seal(t, keep, keep.Time, keepNonce)
+	checkTransportReply(t, serveTransport(s.routed, s.request(keepPath, keepToken)), keep.Nonce, keepKey, 200, "成功")
+	badReq := s.request(keepPath, keepToken)
+	badReq.Header.Del("Cookie")
+	badReq.AddCookie(&http.Cookie{Name: serverCookie, Value: s.owner})
+	badReq.AddCookie(&http.Cookie{Name: pageCookie, Value: strings.Repeat("X", 43)})
+	expectTransportEmpty(t, serveTransport(s.routed, badReq), 412)
 	z = html.NewTokenizer(bytes.NewReader(full.Body.Bytes()))
-	seen := map[string]bool{}
+	aliasCount := 0
 	for kind := z.Next(); kind != html.ErrorToken; kind = z.Next() {
 		if kind != html.StartTagToken {
 			continue
@@ -457,13 +462,13 @@ func (s *transportSite) checkPage(t *testing.T) {
 		if !strings.HasPrefix(path, "/~") {
 			continue
 		}
+		aliasCount++
 		res := fetch(path)
-		if res.Code != 200 {
-			t.Fatalf("资源别名返回 %d", res.Code)
+		if res.Code != 200 || res.Body.String() != "sdk()" {
+			t.Fatalf("SDK 别名返回异常 %d %q", res.Code, res.Body.String())
 		}
-		seen[res.Body.String()] = true
 	}
-	if !seen["sdk()"] || !seen["/app.js"] || !seen["/style.css?v=2"] {
-		t.Fatalf("资源别名解析有误: %v", seen)
+	if aliasCount != 1 {
+		t.Fatalf("应只有注入的 SDK 使用 /~ 别名，实际数量 %d", aliasCount)
 	}
 }

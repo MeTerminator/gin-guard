@@ -17,7 +17,8 @@ export const ALL_CHECKS = [
   'fingerprint',
   'honeypot',
   'behavior',
-  'cdp_port'
+  'cdp_port',
+  'anti_debug'
 ]
 
 const CHECK_SET = new Set(ALL_CHECKS)
@@ -158,6 +159,11 @@ export function generateRegistrySource(enabledChecks = ALL_CHECKS) {
     imports.push("import { probeDebugPort, collectCdpPort } from './cdp_port.js'")
     pageHookCalls.push('  probeDebugPort()')
     syncCollectors.push('  collectCdpPort(env, flags)')
+  }
+  if (has('anti_debug')) {
+    imports.push("import { startAntiDebug, collectAntiDebug } from './anti_debug.js'")
+    startCalls.push('  startAntiDebug()')
+    syncCollectors.push('  collectAntiDebug(env, flags)')
   }
 
   const lines = []

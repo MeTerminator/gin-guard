@@ -70,8 +70,9 @@ try {
     0
   )
   assert.equal(await page.locator('meta[name]+script[src^="/~"]').count(), 1)
-  assert.equal(await page.locator('script[src^="/~"]').count(), 2)
-  assert.equal(await page.locator('link[rel=stylesheet][href^="/~"]').count(), 1)
+  assert.equal(await page.locator('script[src^="/~"]').count(), 1)
+  assert.equal(await page.locator('script[src="/assets/demo.js"]').count(), 1)
+  assert.equal(await page.locator('link[rel=stylesheet][href="/assets/demo.css"]').count(), 1)
   assert.ok(
     await page.evaluate(() => document.querySelector('link[rel=stylesheet]').sheet.cssRules.length > 0)
   )

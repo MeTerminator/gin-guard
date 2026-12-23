@@ -24,6 +24,10 @@ func (g *Guard) SiteProxy(upstream string, scripts *Assets) (http.Handler, error
 	return g.proxy(upstream, true, scripts)
 }
 
+func isJSMedia(media string) bool {
+	return media == "application/javascript" || media == "text/javascript" || media == "application/ecmascript" || media == "text/ecmascript"
+}
+
 func (g *Guard) proxy(upstream string, site bool, scripts *Assets) (http.Handler, error) {
 	target, err := url.Parse(upstream)
 	if err != nil || (target.Scheme != "http" && target.Scheme != "https") || target.Hostname() == "" || target.User != nil || target.RawQuery != "" || target.ForceQuery || target.Fragment != "" || (target.Path != "" && target.Path != "/") {
@@ -52,6 +56,17 @@ func (g *Guard) proxy(upstream string, site bool, scripts *Assets) (http.Handler
 			reject(w, 405)
 			return
 		}
+		if !api && g.jsRequireCookie && isJS(name) {
+			valid, err := g.paired(r)
+			if err != nil {
+				reject(w, http.StatusServiceUnavailable)
+				return
+			}
+			if !valid {
+				reject(w, http.StatusPreconditionFailed)
+				return
+			}
+		}
 		// 第一次导航也需要读取原始 title。只在网关内部解析上游响应，验证前不把
 		// 业务内容、业务 Cookie 或上游自定义响应头交给浏览器。
 		document := !api && r.Method == "GET" && (r.Header.Get("Sec-Fetch-Dest") == "document" || strings.Contains(r.Header.Get("Accept"), "text/html") || name == "/")
@@ -62,10 +77,17 @@ func (g *Guard) proxy(upstream string, site bool, scripts *Assets) (http.Handler
 				p.SetXForwarded()
 				stripCookies(p.Out)
 				if !api {
-					// 让上游返回原文。动态 HTML 不复用旧 ETag，也不注入半份页面。
-					if script || document || path.Ext(name) == "" || strings.EqualFold(path.Ext(name), ".html") || strings.EqualFold(path.Ext(name), ".htm") {
+					htmlCandidate := document || path.Ext(name) == "" || strings.EqualFold(path.Ext(name), ".html") || strings.EqualFold(path.Ext(name), ".htm")
+					if htmlCandidate {
+						// HTML 需要完整原文来注入 SDK 或提取 412 标题，禁用条件请求和压缩。
 						p.Out.Header.Set("Accept-Encoding", "identity")
 						for _, key := range []string{"If-Modified-Since", "If-None-Match", "If-Range", "Range"} {
+							p.Out.Header.Del(key)
+						}
+					} else if script {
+						// 需要改写整份上游 JS，但保留 If-Modified-Since / If-None-Match 以便上游透传 304。
+						p.Out.Header.Set("Accept-Encoding", "identity")
+						for _, key := range []string{"If-Range", "Range"} {
 							p.Out.Header.Del(key)
 						}
 					}
@@ -92,7 +114,7 @@ func (g *Guard) proxy(upstream string, site bool, scripts *Assets) (http.Handler
 					if err != nil {
 						return err
 					}
-					replaceDocument(resp, data)
+					replaceDocument(resp, data, false)
 					return nil
 				}
 				media, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
@@ -108,14 +130,27 @@ func (g *Guard) proxy(upstream string, site bool, scripts *Assets) (http.Handler
 						resp.Header = make(http.Header)
 						resp.Header.Set("Cache-Control", "private, no-store")
 						resp.StatusCode, resp.Status = 412, "412 Precondition Failed"
-						replaceDocument(resp, nil)
+						replaceDocument(resp, nil, false)
+						return nil
+					}
+				}
+				if !api && g.jsRequireCookie && isJSMedia(media) && disposition != "attachment" {
+					valid, err := g.paired(r)
+					if err != nil {
+						return err
+					}
+					if !valid {
+						resp.Header = make(http.Header)
+						resp.Header.Set("Cache-Control", "private, no-store")
+						resp.StatusCode, resp.Status = http.StatusPreconditionFailed, "412 Precondition Failed"
+						replaceDocument(resp, nil, false)
 						return nil
 					}
 				}
 				if disposition == "attachment" || r.Method != "GET" || resp.StatusCode != 200 {
 					return nil
 				}
-				if script && (media == "application/javascript" || media == "text/javascript" || media == "application/ecmascript" || media == "text/ecmascript") {
+				if script && isJSMedia(media) {
 					src, err := readDocument(resp, 2<<20)
 					if err != nil {
 						return err
@@ -124,9 +159,10 @@ func (g *Guard) proxy(upstream string, site bool, scripts *Assets) (http.Handler
 					if err != nil {
 						return err
 					}
-					replaceDocument(resp, []byte(code))
-					// 对标明 no-store 的个性化脚本，保留上游的禁止缓存要求。
-					if !strings.Contains(strings.ToLower(resp.Header.Get("Cache-Control")), "no-store") {
+					replaceDocument(resp, []byte(code), true)
+					// 透传上游的缓存头（Cache-Control / Expires / ETag / Last-Modified / Vary 等）；
+					// 仅在上游完全未指定缓存策略时，补设默认的 private, max-age。
+					if resp.Header.Get("Cache-Control") == "" && resp.Header.Get("Expires") == "" {
 						resp.Header.Set("Cache-Control", "private, max-age="+strconv.Itoa(int(scripts.ttl.Seconds())))
 					}
 					resp.Header.Del("SourceMap")
@@ -197,7 +233,7 @@ func (g *Guard) injectResponse(r *http.Request, resp *http.Response, scripts *As
 		resp.Header.Set("Content-Type", "text/html; charset=utf-8")
 		resp.Header.Set("Content-Security-Policy", challengeCSP)
 	}
-	token, cookie, err := g.issue(r.Context(), o, r.TLS != nil, !valid)
+	token, cookie, err := g.issueFor(r.Context(), o, cookieValue(r, pageCookie), r.TLS != nil, !valid)
 	if err != nil {
 		return err
 	}
@@ -207,7 +243,7 @@ func (g *Guard) injectResponse(r *http.Request, resp *http.Response, scripts *As
 	}
 	resp.Header.Add("Set-Cookie", cookie.String())
 	resp.Header.Set("Cache-Control", "private, no-store")
-	replaceDocument(resp, html)
+	replaceDocument(resp, html, false)
 	return nil
 }
 
@@ -236,14 +272,18 @@ func readDocument(resp *http.Response, limit int64) ([]byte, error) {
 	return src, nil
 }
 
-// 内容变化后原来的长度、摘要、缓存校验值都已失效，不能继续返回。
-func replaceDocument(resp *http.Response, content []byte) {
+// 内容变化后原来的长度、摘要等头已失效；改写 JS 时可选择保留上游 ETag / Last-Modified 以便透传缓存验证。
+func replaceDocument(resp *http.Response, content []byte, keepValidators bool) {
 	resp.Body.Close()
 	resp.Body = io.NopCloser(bytes.NewReader(content))
 	resp.ContentLength = int64(len(content))
 	resp.TransferEncoding = nil
 	resp.Header.Set("Content-Length", strconv.Itoa(len(content)))
-	for _, name := range []string{"Content-Encoding", "Content-MD5", "Content-Range", "Content-Digest", "Digest", "ETag", "Last-Modified", "Accept-Ranges"} {
+	for _, name := range []string{"Content-Encoding", "Content-MD5", "Content-Range", "Content-Digest", "Digest", "Accept-Ranges"} {
 		resp.Header.Del(name)
+	}
+	if !keepValidators {
+		resp.Header.Del("ETag")
+		resp.Header.Del("Last-Modified")
 	}
 }

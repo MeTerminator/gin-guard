@@ -6,9 +6,11 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"html"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,14 +18,69 @@ import (
 )
 
 const (
-	challengeCSP = "default-src 'none'; script-src 'self'; connect-src 'self'; frame-src 'self' about:; worker-src 'self' blob:; child-src 'self' blob:; base-uri 'none'; frame-ancestors 'self'"
-	serverCookie = "GuardO"
-	pageCookie   = "GuardP"
-	sessionLife  = 8 * time.Hour
+	challengeCSP  = "default-src 'none'; script-src 'self'; connect-src 'self'; frame-src 'self' about:; worker-src 'self' blob:; child-src 'self' blob:; base-uri 'none'; frame-ancestors 'self'"
+	serverCookie  = "GuardO"
+	pageCookie    = "GuardP"
+	sessionLife   = 8 * time.Hour
+	challengeLife = 5 * time.Minute
+	maxPageTokens = 16
 )
 
-// 浏览器先收到 O，执行 meta 中的字节码后才会写入 P。Redis 只保存摘要。
-// 通过 O 找到当前的 P，刷新页面就会替换旧值。O 本身不交给前端脚本。
+type pageState struct {
+	Active  []string `json:"a,omitempty"`
+	Pending string   `json:"p,omitempty"`
+}
+
+func parsePageState(raw string) pageState {
+	if raw == "" || raw == "blocked" {
+		return pageState{}
+	}
+	if strings.HasPrefix(raw, "{") {
+		var st pageState
+		if json.Unmarshal([]byte(raw), &st) == nil {
+			return st
+		}
+		return pageState{}
+	}
+	if p, ok := strings.CutPrefix(raw, pendingPagePrefix); ok {
+		return pageState{Pending: p}
+	}
+	return pageState{Active: []string{raw}}
+}
+
+func encodePageState(st pageState) string {
+	data, err := json.Marshal(st)
+	if err != nil {
+		return ""
+	}
+	return string(data)
+}
+
+func touchAndAppend(active []string, keep, next string) []string {
+	out := make([]string, 0, len(active)+2)
+	keepFound := false
+	for _, item := range active {
+		if item == next {
+			continue
+		}
+		if keep != "" && item == keep {
+			keepFound = true
+			continue
+		}
+		out = append(out, item)
+	}
+	if keepFound {
+		out = append(out, keep)
+	}
+	out = append(out, next)
+	if len(out) > maxPageTokens {
+		out = out[len(out)-maxPageTokens:]
+	}
+	return out
+}
+
+// 浏览器先收到 O，执行 meta 中的字节码后才会写入 P。存储层只保存摘要。
+// 同一 O 会话保留最近 maxPageTokens 个有效 P，兼容查看源代码、刷新、多标签与后退。
 func digest(value string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(value))) }
 
 func cookieValue(r *http.Request, name string) string {
@@ -39,30 +96,51 @@ func (g *Guard) paired(r *http.Request) (bool, error) {
 	if o == "" || p == "" {
 		return false, nil
 	}
-	want, ok, err := g.store.Get(r.Context(), "gin-guard:v1:page:"+digest(o))
-	if err != nil {
+	raw, ok, err := g.store.Get(r.Context(), "gin-guard:v1:page:"+digest(o))
+	if err != nil || !ok {
 		return false, err
 	}
-	return ok && want == digest(p), nil
+	st := parsePageState(raw)
+	return slices.Contains(st.Active, digest(p)), nil
 }
 
-// issue 先把期望值登记到存储后端，再发响应。没有通过验证时不沿用客户端提供的 O。
+// issue 签发新页面凭据（不携带旧 P）。
 func (g *Guard) issue(ctx context.Context, o string, secure, challenge bool) (string, *http.Cookie, error) {
+	return g.issueFor(ctx, o, "", secure, challenge)
+}
+
+// issueFor 在已验证的 200 导航时沿用会话窗口并把 currentP 移到末尾保活，
+// 防止用户反复查看页面源代码（不执行新 JS）时把当前页面正在使用的 P 挤出窗口。
+func (g *Guard) issueFor(ctx context.Context, o, currentP string, secure, challenge bool) (string, *http.Cookie, error) {
 	if o == "" {
 		var b [32]byte
 		rand.Read(b[:])
 		o = base64.RawURLEncoding.EncodeToString(b[:])
 	}
+	key := "gin-guard:v1:page:" + digest(o)
 	meta, p := pageProgram(challenge)
+	pDigest := digest(p)
 	ttl := sessionLife
-	stored := digest(p)
+	var st pageState
 	if challenge {
-		ttl = 2 * time.Minute
+		ttl = challengeLife
 		if g.challengeVerifyRequired() {
-			stored = pendingPagePrefix + stored
+			st = pageState{Pending: pDigest}
+		} else {
+			st = pageState{Active: []string{pDigest}}
 		}
+	} else {
+		var existing pageState
+		if raw, ok, err := g.store.Get(ctx, key); err == nil && ok {
+			existing = parsePageState(raw)
+		}
+		keep := ""
+		if currentP != "" {
+			keep = digest(currentP)
+		}
+		st = pageState{Active: touchAndAppend(existing.Active, keep, pDigest)}
 	}
-	err := g.store.Set(ctx, "gin-guard:v1:page:"+digest(o), stored, ttl)
+	err := g.store.Set(ctx, key, encodePageState(st), ttl)
 	c := &http.Cookie{Name: serverCookie, Value: o, Path: "/", HttpOnly: true, Secure: secure, SameSite: http.SameSiteLaxMode, MaxAge: int(sessionLife.Seconds())}
 	return meta, c, err
 }

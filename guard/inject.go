@@ -33,7 +33,7 @@ func injectHTML(src []byte, tags pageMarkup, r *http.Request) ([]byte, error) {
 	insertAt := -1
 	var nonce string
 	var templateDepth int
-	var skipSDK, hasBase, inTitle bool
+	var skipSDK, inTitle bool
 	for {
 		kind := z.Next()
 		if kind == xhtml.ErrorToken {
@@ -71,9 +71,6 @@ func injectHTML(src []byte, tags pageMarkup, r *http.Request) ([]byte, error) {
 			}
 		}
 		if templateDepth == 0 && (kind == xhtml.StartTagToken || kind == xhtml.SelfClosingTagToken) {
-			if tag.Data == "base" && tagAttr(tag, "href") != "" {
-				hasBase = true
-			}
 			switch tag.Data {
 			case "meta":
 				if strings.EqualFold(tagAttr(tag, "name"), "guard-page") {
@@ -95,47 +92,12 @@ func injectHTML(src []byte, tags pageMarkup, r *http.Request) ([]byte, error) {
 			}
 		}
 
-		// 仅替换真实、可安全定位的本站资源属性，不改业务 meta、脚本正文、模板或外站。
-		// base 可能指向第三方，不能在此把它的资源错误地改写为当前站点。
-		if tags.asset != nil && !hasBase && templateDepth == 0 && (kind == xhtml.StartTagToken || kind == xhtml.SelfClosingTagToken) {
-			field := ""
-			relative := false
-			switch tag.Data {
-			case "script":
-				field = "src"
-				// 经典脚本也可以调用 import("./...")，不能丢掉原始目录层级。
-				relative = true
-			case "img":
-				field = "src"
-			case "link":
-				switch strings.ToLower(tagAttr(tag, "rel")) {
-				case "stylesheet", "modulepreload":
-					field = "href"
-					relative = true
-				case "icon", "preload":
-					field = "href"
-					relative = true
-				}
-			}
-			if field != "" {
-				for i, attr := range tag.Attr {
-					if attr.Key != field {
-						continue
-					}
-					if changed := aliasAsset(r, attr.Val, relative, tags.asset); changed != attr.Val {
-						tag.Attr[i].Val = changed
-						raw = []byte(tag.String())
-					}
-					break
-				}
-			}
-		}
 		// 保留开头的 charset、CSP 等 meta，在 base 改写 URL 和业务脚本执行前插入。
-		// 省略 head 时，浏览器会为最前面的 meta 和 script 自动补出隐式 head。
+		// 仅中间件注入的 SDK 使用加密别名，上游 HTML 中的非注入静态资源保持原始路径。
 		if insertAt < 0 {
 			// 让浏览器先读完原始标题，再等待同步 SDK。没有标题时仍在第一段
 			// 业务脚本前安装。旧 InjectHTML 的插入位置保持不变。
-			if tags.asset != nil && kind == xhtml.StartTagToken && tag.Data == "title" {
+			if tags.afterTitle && kind == xhtml.StartTagToken && tag.Data == "title" {
 				inTitle = true
 			}
 			if !inTitle && !headPreamble(kind, tag.Data, raw) {

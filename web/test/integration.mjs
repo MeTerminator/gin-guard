@@ -75,7 +75,7 @@ async function navigate(status) {
   server = cookie.split(';')[0]
   const html = await response.text()
   assert.ok(html.includes('<title>代理请求加密演示</title>'))
-  assert.doesNotMatch(html, /guard-page|guard-status|guard\.js|demo\.(?:js|css)|\/guard\/key|\/assets\//)
+  assert.doesNotMatch(html, /guard-page|guard-status|guard\.js|\/guard\/key/)
   const match = html.match(
     /<meta name="([A-Za-z0-9_-]{100,})" content="([^"]+)"><script src="(\/~[A-Za-z0-9_-]+)"/
   )
@@ -85,6 +85,7 @@ async function navigate(status) {
   ticket = name
   if (status === 412) {
     assert.ok(!html.includes('<main>'))
+    assert.doesNotMatch(html, /demo\.(?:js|css)|\/assets\//)
     assert.equal((await raw(new URL('/~' + ticket, location))).status, 412)
     sdkPath = path
     js = await sdk(path)
@@ -93,9 +94,9 @@ async function navigate(status) {
     assert.ok(copies.size <= 2)
   } else {
     assert.ok(html.includes('<main>'))
-    const last = [...html.matchAll(/<script src="((?:\/~[a-zA-Z0-9_-]+)+)"/g)].at(-1)[1]
-    assert.notEqual(last, path)
-    const demo = await network(last)
+    assert.ok(html.includes('<script src="/assets/demo.js">'))
+    assert.ok(html.includes('<link rel="stylesheet" href="/assets/demo.css">'))
+    const demo = await network('/assets/demo.js')
     assert.equal(demo.status, 200)
     assert.equal(demo.headers.get('cache-control'), 'private, max-age=60')
     assert.notEqual(await demo.text(), readFileSync(demoJSPath, 'utf8'))
@@ -113,12 +114,14 @@ async function navigate(status) {
   assert.notEqual(prior, client)
 }
 assert.equal((await network('/assets/guard.js.map')).status, 404)
-assert.equal((await network('/assets/missing.js')).status, 404)
+assert.equal((await network('/assets/missing.js')).status, 412)
+assert.equal((await network('/assets/demo.js')).status, 412)
 assert.equal((await network('/unknown')).status, 404)
 assert.equal(await (await network('/assets/demo.css')).text(), readFileSync(demoCSSPath, 'utf8'))
 await navigate(412)
 assert.equal(reloads, 1)
 await navigate(200)
+assert.equal((await network('/assets/missing.js')).status, 404)
 
 const path = '/api/echo?tag=中文&tag=secret&empty='
 const query = { tag: ['中文', 'secret'], empty: [''] }
@@ -151,7 +154,11 @@ assert.deepEqual(await (await fetch(path, { method: 'PUT', body: 'put-secret' })
   body: 'put-secret'
 })
 await navigate(200)
-assert.equal((await raw(...wires[0])).status, 412)
+// 滑动窗口保留旧 P，但同一份加密请求重放仍必须返回 409。
+assert.equal((await raw(...wires[0])).status, 409)
+const badHeaders = new Headers(wires[0][1].headers)
+badHeaders.set('Cookie', `${server}; GuardP=${'B'.repeat(43)}`)
+assert.equal((await raw(wires[0][0], { ...wires[0][1], headers: badHeaders })).status, 412)
 assert.deepEqual(await (await fetch(path, { method: 'POST', body: 'secret' })).json(), {
   query,
   body: 'secret'

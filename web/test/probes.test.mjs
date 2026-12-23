@@ -11,6 +11,8 @@ Object.defineProperty(Function.prototype, 'toString', {
 })
 const { collectProbes, collectFullEnv } = await import('../checks/registry.js')
 const { probeDebugPort } = await import('../checks/cdp_port.js')
+const { setupHoneypot } = await import('../checks/honeypot.js')
+const { probeDebugger } = await import('../checks/anti_debug.js')
 
 function markNative(fn, name = fn.name || '') {
   Object.defineProperty(fn, '__nativeText', {
@@ -381,4 +383,130 @@ test('probeDebugPort 探测 127.0.0.1:9222/json 并正确回调与清理节点',
   miss.children[0].onerror()
   assert.equal(missHits, 0)
   assert.equal(miss.children.length, 0)
+})
+
+test('setupHoneypot 先挂载后绑定钩子，并区分 DOM 触碰与真实交互', () => {
+  const order = []
+  const listeners = new Map()
+  const attrs = new Map()
+  let mutationCb = null
+  let domTouches = 0
+  let interacts = 0
+
+  const trap = {
+    style: {},
+    setAttribute(k, v) {
+      attrs.set(k, v)
+    },
+    getAttribute(k) {
+      return attrs.get(k) ?? null
+    },
+    addEventListener(type, fn) {
+      listeners.set(type, fn)
+    }
+  }
+  const origGetAttr = trap.getAttribute
+  const doc = {
+    createElement(tag) {
+      assert.equal(tag, 'div')
+      return trap
+    },
+    body: {
+      appendChild(el) {
+        assert.equal(el, trap)
+        // appendChild 期间尚未替换 getAttribute、尚未注册事件与 MutationObserver。
+        assert.equal(el.getAttribute, origGetAttr)
+        assert.equal(mutationCb, null)
+        assert.equal(listeners.size, 0)
+        order.push('append')
+      }
+    }
+  }
+  class FakeObserver {
+    constructor(cb) {
+      mutationCb = cb
+    }
+    observe(target) {
+      assert.equal(target, trap)
+      order.push('observe')
+    }
+  }
+
+  setupHoneypot(doc, FakeObserver, {
+    onInteract: () => {
+      interacts++
+    },
+    onDomTouch: () => {
+      domTouches++
+    }
+  })
+
+  assert.deepEqual(order, ['append', 'observe'])
+  assert.equal(trap.getAttribute('aria-hidden'), 'true')
+  assert.equal(domTouches, 1)
+  assert.equal(interacts, 0)
+
+  mutationCb()
+  assert.equal(domTouches, 2)
+  assert.equal(interacts, 0)
+
+  listeners.get('click')()
+  assert.equal(interacts, 1)
+  assert.equal(domTouches, 2)
+})
+
+test('Canvas2D 传递 willReadFrequently，WebGL 读取后主动释放上下文', async () => {
+  const c = makeCleanEnv()
+  const canvas2dOpts = []
+  let webglLost = 0
+  const realCreate = c.doc.createElement
+  c.doc.createElement = markNative(function createElement(tag) {
+    const el = realCreate(tag)
+    if (tag === 'canvas') {
+      const realGetCtx = el.getContext.bind(el)
+      el.getContext = (kind, opts) => {
+        if (kind === '2d') {
+          canvas2dOpts.push(opts)
+          return realGetCtx(kind, opts)
+        }
+        if (kind === 'webgl') {
+          return {
+            getExtension(name) {
+              if (name === 'WEBGL_debug_renderer_info') {
+                return { UNMASKED_VENDOR_WEBGL: 1, UNMASKED_RENDERER_WEBGL: 2 }
+              }
+              if (name === 'WEBGL_lose_context') {
+                return {
+                  loseContext() {
+                    webglLost++
+                  }
+                }
+              }
+              return null
+            },
+            getParameter: (p) => (p === 1 ? 'Google Inc. (Apple)' : 'ANGLE (Apple M3)')
+          }
+        }
+        return realGetCtx(kind, opts)
+      }
+    }
+    return el
+  }, 'createElement')
+
+  const report = await collectProbes(c.env, c.workerData)
+  assert.deepEqual(report.flags, [])
+  assert.ok(canvas2dOpts.length >= 2)
+  assert.ok(canvas2dOpts.every((opt) => opt?.willReadFrequently === true))
+  assert.equal(webglLost, 1)
+})
+
+test('probeDebugger 准确判定断点暂停耗时', () => {
+  const fastTimes = [1000, 1050]
+  assert.equal(probeDebugger(() => fastTimes.shift(), () => {}), false)
+
+  const exactTimes = [1000, 1100]
+  assert.equal(probeDebugger(() => exactTimes.shift(), () => {}), false)
+
+  const slowTimes = [1000, 1250]
+  assert.equal(probeDebugger(() => slowTimes.shift(), () => {}), true)
 })

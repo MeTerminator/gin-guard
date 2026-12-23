@@ -366,8 +366,24 @@ func TestRiskScoringAndActivityRules(t *testing.T) {
 	if got := g.checkNavigator(req, owner, drifted); got != 403 {
 		t.Fatalf("同会话 FP 漂移应返回 403，得到 %d", got)
 	}
-	// 蜜罐触发 -> honeypot_triggered (80) -> antitamper 也拦截。
+	// 仅扩展触碰蜜罐 DOM（honeypot_dom_touched=10）低于阈值，strict 和 antitamper 均应放行。
+	domTouched := &navigatorReport{UA: "Mozilla/5.0", FP: "aaaa1111", Flags: []string{"honeypot_dom_touched"}}
+	if got := g.checkNavigator(req, owner, domTouched); got != 0 {
+		t.Fatalf("strict 下单独 honeypot_dom_touched 应放行，得到 %d", got)
+	}
+	// devtools_debugger_pause (35) + devtools_stack_trap (15) = 50 -> strict 拦截，antitamper 放行。
+	debugCombo := &navigatorReport{UA: "Mozilla/5.0", FP: "aaaa1111", Flags: []string{"devtools_debugger_pause", "devtools_stack_trap"}}
+	if got := g.checkNavigator(req, owner, debugCombo); got != 403 {
+		t.Fatalf("strict 下 devtools_debugger_pause + devtools_stack_trap 应返回 403，得到 %d", got)
+	}
+	// 蜜罐交互触发 -> honeypot_triggered (80) -> antitamper 也拦截，但单独 dom_touched / 软信号仍放行。
 	g.SetNavigatorCheck(NavigatorAntiTamper)
+	if got := g.checkNavigator(req, owner, domTouched); got != 0 {
+		t.Fatalf("antitamper 下单独 honeypot_dom_touched 应放行，得到 %d", got)
+	}
+	if got := g.checkNavigator(req, owner, debugCombo); got != 0 {
+		t.Fatalf("antitamper 下 devtools 软信号组合应放行，得到 %d", got)
+	}
 	honeypot := &navigatorReport{UA: "Mozilla/5.0", FP: "aaaa1111", Behavior: &behaviorReport{Honeypot: true}}
 	if got := g.checkNavigator(req, owner, honeypot); got != 403 {
 		t.Fatalf("蜜罐触发应返回 403，得到 %d", got)

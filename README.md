@@ -6,8 +6,9 @@
 
 - **纯反向代理接入**：业务页面与后端 API 继续使用原生 `fetch`、`XMLHttpRequest`、`navigator.sendBeacon` 和标准 HTTP 参数，代理层统一解密并转发。
 - **全 POST 动态密钥传输**：所有同源 `/api/*` 请求（`GET`/`HEAD`/`POST`/`PUT`/`PATCH`/`DELETE`）统一转换为 `POST /api/<RSA-OAEP-256 时间密钥包>`，真实方法、路径、查询串、请求体与响应均使用 `dir` + `A256GCM` JWE 封装，配合原子 `SetNX` 防重放。
-- **412 挑战与会话配对**：首次导航下发 `HttpOnly` 的 `GuardO` 与随机层数的字节码挑战页（`412`），浏览器完成环境核验并生成 `GuardP` 后重载放行。
-- **模块化 JS 检测（代码注入控制）**：10 个前端检测模块在 `data/config.yml` 的 `checks` 下独立开关（默认全开）。关闭的模块在构建期直接不 `import`、不写入打包产物，而非运行时布尔判断。
+- **412 挑战与会话配对**：首次导航下发 `HttpOnly` 的 `GuardO` 与随机层数的字节码挑战页（`412`），浏览器完成环境核验并生成 `GuardP` 后重载放行。同一已验证会话保留最近 16 个有效 `GuardP`（并将当前携带的 `GuardP` 刷新保活），兼容查看页面源代码、刷新、多标签页与后退。
+- **保留原始资源路径与上游缓存**：HTML 中仅中间件注入的 SDK 使用 `/~` 加密别名，上游原本的 `<script>`、`<link>`、`<img>` 等保持原始路径；静态资源及经编译的上游 JS 透传上游的 `Cache-Control`、`Expires`、`Vary`、`ETag`、`Last-Modified`、`If-None-Match`、`If-Modified-Since` 与 `304 Not Modified`。
+- **模块化 JS 检测（代码注入控制）**：11 个前端检测模块在 `data/config.yml` 的 `checks` 下独立开关（默认全开）。关闭的模块在构建期直接不 `import`、不写入打包产物，而非运行时布尔判断。
 - **业务 JS 保护**：内置基于字节码虚拟机的编译器（默认 `vmp`，可选 `standard` / `strong` / `layered`），并支持随机嵌套层数与可选源码反射模式。
 - **可切换存储后端**：支持 `sqlite`（零依赖纯 Go，适合本地开发测试）与 `redis`（适合生产与多实例部署）。
 
@@ -16,8 +17,7 @@
 ```text
 gin-guard/
 ├── cmd/
-│   ├── proxy/              # 反向代理入口与端到端测试
-│   └── origin/             # 本地演示用明文上游入口
+│   └── proxy/              # 反向代理入口与端到端测试
 ├── guard/                  # Go 核心网关包（加解密、路由别名、HTML 注入、会话风控、存储）
 ├── internal/
 │   ├── echo/               # 演示上游服务及内嵌静态资源（static/）
@@ -28,7 +28,7 @@ gin-guard/
 │   ├── build.mjs           # 按启用模块生成虚拟注册表并打包 SDK 的构建器
 │   ├── client.js           # 浏览器 SDK 主入口（fetch/XHR/sendBeacon 加密接管）
 │   ├── page.js             # 页面引导、412 挑战解释器与加密环境核验
-│   ├── checks/             # 10 个独立检测模块 + 公共工具与 Worker 运行器
+│   ├── checks/             # 11 个独立检测模块 + 公共工具与 Worker 运行器
 │   └── test/               # 前端单测、集成测试与 Playwright Chrome 测试
 ├── compiler/
 │   ├── worker.mjs          # 常驻 Node 编译/混淆 Worker（支持按需打包 guard.js）
@@ -62,15 +62,9 @@ go mod download
 npm run build
 ```
 
-### 2. 启动演示上游与代理
+### 2. 配置上游并启动代理
 
-**终端 A** 启动内置演示上游（默认监听 `127.0.0.1:9000`）：
-
-```sh
-go run ./cmd/origin
-```
-
-**终端 B** 读取 `data/config.yml` 启动反向代理（默认监听 `127.0.0.1:8080`，默认使用 SQLite `data/guard.db`）：
+在 [data/config.yml](data/config.yml) 中将 `upstream` 指向目标上游服务（默认 `http://127.0.0.1:9000`），然后启动反向代理（默认监听 `127.0.0.1:8080`，默认使用 SQLite `data/guard.db`）：
 
 ```sh
 go run ./cmd/proxy
@@ -78,11 +72,11 @@ go run ./cmd/proxy
 go run ./cmd/proxy -config /path/to/config.yml
 ```
 
-打开 `http://127.0.0.1:8080/`，在开发者工具网络面板中可以看到：
+通过浏览器打开 `http://127.0.0.1:8080/`，在开发者工具网络面板中可以看到：
 
 - 首次访问返回 `412` 并下发挑战脚本，核验通过写入 `GuardP` 后自动重载为 `200`。
-- 页面上的 `GET` / `POST` 请求在网络面板中均表现为 `POST /api/<基于时间的加密密钥>`，查询串为空，请求体与响应体均为 `application/jose`。
-- 直接访问 `/api/echo` 会返回 `405`。
+- 页面向同源 `/api/*` 发起的请求在网络面板中均表现为 `POST /api/<基于时间的加密密钥>`，查询串为空，请求体与响应体均为 `application/jose`。
+- 直接访问未加密的 `/api/*` 路径会返回 `405`。
 
 ## 配置说明（`data/config.yml`）
 
@@ -95,6 +89,7 @@ go run ./cmd/proxy -config /path/to/config.yml
 | `redis_url` | `"redis://127.0.0.1:6379/0"` | Redis 连接串（多实例需共用同一库） |
 | `js_ttl` | `"60s"` | JS 混淆产物刷新间隔与浏览器缓存时间（至少 `1s`） |
 | `proxy_js` | `true` | 是否改写/编译上游 HTML 内联脚本与外链 JS（SRI 校验站点可设为 `false`） |
+| `js_require_cookie` | `true` | 透传/代理上游 JS 请求时是否要求携带已验证的 `GuardO`/`GuardP` Cookie（未通过时返回 `412`） |
 | `js_obfuscation` | `"vmp"` | 业务 JS 保护模式：`vmp`、`standard`、`strong`、`layered` |
 | `vmp_depth` | `"random"` | VMP 嵌套层数：`"random"`（5~10 层）或 `1`~`10` 的整数 |
 | `vmp_reflection` | `"off"` | VMP 源码反射：`"off"`（不下发原文）或 `"source"` |
@@ -126,6 +121,7 @@ go run ./cmd/proxy -config /path/to/config.yml
 | `honeypot` | [web/checks/honeypot.js](web/checks/honeypot.js) | 离屏隐藏蜜罐 DOM（仅在 `200` 业务页面挂载） |
 | `behavior` | [web/checks/behavior.js](web/checks/behavior.js) | `isTrusted` 交互事件统计与页面可见性变化计数 |
 | `cdp_port` | [web/checks/cdp_port.js](web/checks/cdp_port.js) | 本机 CDP 远程调试端口探测（`127.0.0.1:9222/json`，仅在 `200` 业务页面执行） |
+| `anti_debug` | [web/checks/anti_debug.js](web/checks/anti_debug.js) | 主动反调试（原生 `debugger` 定时与采集期断点及暂停耗时检测，不依赖 `eval`） |
 
 修改 `checks` 后重启代理即可生效。也可以用 CLI 预览或输出自定义组合的 SDK：
 

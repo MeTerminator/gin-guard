@@ -22,19 +22,21 @@ const moduleMarkers = {
   fingerprint: 'WEBGL_debug_renderer_info',
   honeypot: 'MutationObserver',
   behavior: 'untrusted_events',
-  cdp_port: '127.0.0.1:'
+  cdp_port: '127.0.0.1:',
+  anti_debug: 'devtools_debugger_pause'
 }
 
-test('buildSDK 全量启用时注入全部 10 个检测模块', async () => {
+test('buildSDK 全量启用时注入全部 11 个检测模块', async () => {
   const code = await buildSDK(ALL_CHECKS)
   for (const [name, marker] of Object.entries(moduleMarkers)) {
     assert.ok(code.includes(marker), `全量产物缺少模块 ${name} 的特征 ${marker}`)
   }
   assert.ok(code.includes('OffscreenCanvas'))
+  assert.ok(code.includes('debugger'))
 })
 
 test('buildSDK 单模块按需代码注入，关闭模块完全不进入产物', async () => {
-  for (const only of ['navigator', 'cdp_port', 'honeypot', 'canvas', 'devtools']) {
+  for (const only of ['navigator', 'cdp_port', 'honeypot', 'canvas', 'devtools', 'anti_debug']) {
     const code = await buildSDK([only])
     assert.ok(code.includes(moduleMarkers[only]), `启用 ${only} 时产物应包含 ${moduleMarkers[only]}`)
     for (const [other, marker] of Object.entries(moduleMarkers)) {
@@ -47,6 +49,11 @@ test('buildSDK 单模块按需代码注入，关闭模块完全不进入产物',
     if (only === 'navigator') {
       assert.ok(!code.includes('OffscreenCanvas'), '仅启用 navigator 时 Worker 不应包含 WebGL 探测')
     }
+    if (only === 'anti_debug') {
+      assert.ok(code.includes('debugger'), '启用 anti_debug 时应包含 debugger 语句')
+    } else {
+      assert.ok(!code.includes('debugger'), `仅启用 ${only} 时不应包含 debugger 语句`)
+    }
   }
 })
 
@@ -55,6 +62,7 @@ test('buildSDK 全部关闭时不注入任何检测模块且可正常执行', as
   for (const [name, marker] of Object.entries(moduleMarkers)) {
     assert.ok(!code.includes(marker), `全关产物不应包含模块 ${name} 特征 ${marker}`)
   }
+  assert.ok(!code.includes('debugger'), '全关产物不应包含 debugger 语句')
   assert.ok(!code.includes('createObjectURL'), '全关产物不应包含 Blob Worker 代码')
   const ctx = createContext(
     {

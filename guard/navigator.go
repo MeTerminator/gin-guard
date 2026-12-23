@@ -151,11 +151,13 @@ var signalTable = map[string]signalSpec{
 	"cookie_disabled":              {35, "automation"},
 
 	// --- 软信号 / 行为活跃度规则（soft：单独不拦截，叠加计分）---
-	"devtools_console_api": {20, "soft"},
-	"devtools_stack_trap":  {15, "soft"},
-	"console_tampered":     {20, "soft"},
+	"devtools_console_api":    {20, "soft"},
+	"devtools_stack_trap":     {15, "soft"},
+	"devtools_debugger_pause": {35, "soft"},
+	"console_tampered":        {20, "soft"},
 	"software_webgl":       {15, "soft"},
 	"untrusted_events":     {10, "soft"},
+	"honeypot_dom_touched": {10, "soft"},
 	"continuous_active_4h": {25, "soft"},
 	"night_owl_activity":   {15, "soft"},
 	"burst_rate":           {30, "soft"},
@@ -425,7 +427,8 @@ func (g *Guard) verifyChallenge(w http.ResponseWriter, r *http.Request, raw []by
 		return
 	}
 	wantDigest := digest(att.Client)
-	if !ok || (stored != pendingPagePrefix+wantDigest && stored != wantDigest) {
+	st := parsePageState(stored)
+	if !ok || (st.Pending != wantDigest && !slices.Contains(st.Active, wantDigest)) {
 		reject(w, http.StatusPreconditionFailed)
 		return
 	}
@@ -437,7 +440,8 @@ func (g *Guard) verifyChallenge(w http.ResponseWriter, r *http.Request, raw []by
 		return
 	}
 
-	if err := g.store.Set(r.Context(), pageKey, wantDigest, sessionLife); err != nil {
+	next := pageState{Active: touchAndAppend(st.Active, "", wantDigest)}
+	if err := g.store.Set(r.Context(), pageKey, encodePageState(next), sessionLife); err != nil {
 		reject(w, http.StatusServiceUnavailable)
 		return
 	}

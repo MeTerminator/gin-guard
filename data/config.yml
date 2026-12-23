@@ -19,6 +19,9 @@ js_ttl: "60s"
 # 是否改写/编译上游的 HTML 内联脚本与外链 JS（使用 SRI 校验时可设为 false）
 proxy_js: true
 
+# 透传/代理上游 JS 请求时是否要求携带已验证的 GuardO/GuardP Cookie（未通过时返回 412，默认开启）
+js_require_cookie: true
+
 # 业务 JS 的保护模式：vmp（字节码虚拟机，默认）、standard、strong、layered
 js_obfuscation: "vmp"
 
@@ -50,6 +53,7 @@ checks:
   honeypot: true     # 离屏隐藏蜜罐 DOM（仅在 200 业务页挂载）
   behavior: true     # 页面交互行为遥测（isTrusted 事件统计与可见性计数）
   cdp_port: true     # 本机 CDP 远程调试端口探测（127.0.0.1:9222/json，仅在 200 业务页执行）
+  anti_debug: true   # 主动反调试（原生 debugger 定时与采集期断点及暂停耗时检测）
 
 # RSA 私钥 PEM 文件路径（至少 2048 位，支持未加密的 PKCS#1/PKCS#8；留空则每次启动临时生成）
 guard_key_file: ""

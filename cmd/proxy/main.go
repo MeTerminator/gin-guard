@@ -26,6 +26,7 @@ func router(cfg run.Config) func(*guard.Guard, *guard.Assets) (http.Handler, err
 	return func(g *guard.Guard, assets *guard.Assets) (http.Handler, error) {
 		g.SetNavigatorCheck(cfg.NavigatorCheck)
 		g.SetRiskThreshold(cfg.RiskThreshold)
+		g.SetJSRequireCookie(cfg.JSRequireCookie)
 		// 使用 SRI 校验的站点可关闭上游 JS 改写，保留本地 SDK 混淆。
 		scripts := assets
 		if !cfg.ProxyJS {

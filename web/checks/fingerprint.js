@@ -18,22 +18,47 @@ const videoCodecs = [
   'video/x-matroska; codecs="theora, vorbis"'
 ]
 
+const state = {
+  webglChecked: false,
+  webgl: '?'
+}
+
 function readMainWebgl(env) {
-  const doc = env.document
-  if (!doc || typeof doc.createElement !== 'function') return '?'
-  try {
-    const canvas = doc.createElement('canvas')
-    if (!canvas || typeof canvas.getContext !== 'function') return '?'
-    const gl = canvas.getContext('webgl') || canvas.getContext('experimental-webgl')
-    if (!gl || typeof gl.getExtension !== 'function' || typeof gl.getParameter !== 'function') return '?'
-    const ext = gl.getExtension('WEBGL_debug_renderer_info')
-    if (!ext) return '?'
-    const vendor = safeString(gl.getParameter(ext.UNMASKED_VENDOR_WEBGL))
-    const renderer = safeString(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL))
-    return vendor || renderer ? `${vendor},${renderer}` : '?'
-  } catch {
-    return '?'
+  if (env === globalThis && state.webglChecked) {
+    return state.webgl
   }
+  const doc = env.document
+  let result = '?'
+  let gl = null
+  if (doc && typeof doc.createElement === 'function') {
+    try {
+      const canvas = doc.createElement('canvas')
+      if (canvas && typeof canvas.getContext === 'function') {
+        gl = canvas.getContext('webgl') || canvas.getContext('experimental-webgl')
+        if (gl && typeof gl.getExtension === 'function' && typeof gl.getParameter === 'function') {
+          const ext = gl.getExtension('WEBGL_debug_renderer_info')
+          if (ext) {
+            const vendor = safeString(gl.getParameter(ext.UNMASKED_VENDOR_WEBGL))
+            const renderer = safeString(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL))
+            if (vendor || renderer) result = `${vendor},${renderer}`
+          }
+        }
+      }
+    } catch {
+      result = '?'
+    } finally {
+      try {
+        gl?.getExtension?.('WEBGL_lose_context')?.loseContext?.()
+      } catch {
+        /* 忽略 */
+      }
+    }
+  }
+  if (env === globalThis) {
+    state.webglChecked = true
+    state.webgl = result
+  }
+  return result
 }
 
 function readMainTimezone(env) {

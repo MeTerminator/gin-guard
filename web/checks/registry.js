@@ -13,6 +13,7 @@ import { collectFingerprint } from './fingerprint.js'
 import { installHoneypot, collectHoneypot } from './honeypot.js'
 import { installBehavior, collectBehavior } from './behavior.js'
 import { probeDebugPort, collectCdpPort } from './cdp_port.js'
+import { startAntiDebug, collectAntiDebug } from './anti_debug.js'
 
 const workerSource =
   'try{' +
@@ -36,6 +37,7 @@ export function startProbes() {
   startWorkerProbe(workerSource)
   startAutomation()
   installBehavior()
+  startAntiDebug()
 }
 
 export function installPageHooks() {
@@ -51,6 +53,7 @@ export async function collectProbes(env = globalThis, workerOverride) {
   collectAntiHook(env, flags)
   collectCanvas(env, flags)
   collectCdpPort(env, flags)
+  collectAntiDebug(env, flags)
 
   const workerData =
     workerOverride !== undefined

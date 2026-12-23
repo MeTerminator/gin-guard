@@ -37,7 +37,7 @@ export function collectCanvas(env, flags) {
       if (c1 && typeof c1.getContext === 'function') {
         c1.width = 12
         c1.height = 12
-        const ctx1 = c1.getContext('2d')
+        const ctx1 = c1.getContext('2d', { willReadFrequently: true })
         if (ctx1 && typeof ctx1.fillRect === 'function' && typeof ctx1.getImageData === 'function') {
           if (typeof ctx1.measureText === 'function') {
             try {
@@ -58,7 +58,7 @@ export function collectCanvas(env, flags) {
           const draw = (canvas) => {
             canvas.width = 12
             canvas.height = 12
-            const ctx = canvas.getContext('2d')
+            const ctx = canvas.getContext('2d', { willReadFrequently: true })
             ctx.textBaseline = 'top'
             ctx.fillStyle = 'rgba(102, 153, 204, 0.8)'
             ctx.fillRect(0, 0, 12, 12)

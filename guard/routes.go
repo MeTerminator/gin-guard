@@ -178,7 +178,7 @@ func (g *Guard) pageKey(w http.ResponseWriter, r *http.Request, raw []byte) {
 
 type pageMarkup struct {
 	name, content, sdk string
-	asset              func(string) string
+	afterTitle         bool
 }
 
 // 每次导航重新生成页面密钥。密文只装载启动参数，不改变标题或站点的 CSP。
@@ -196,7 +196,7 @@ func (g *Guard) pageMarkup(r *http.Request, token, owner string) (pageMarkup, er
 	if err != nil {
 		return pageMarkup{}, err
 	}
-	raw, err := json.Marshal(pageTicket{digest(owner), time.Now().Add(2 * time.Minute).Unix(), key})
+	raw, err := json.Marshal(pageTicket{digest(owner), time.Now().Add(10 * time.Minute).Unix(), key})
 	if err != nil {
 		return pageMarkup{}, err
 	}
@@ -206,7 +206,7 @@ func (g *Guard) pageMarkup(r *http.Request, token, owner string) (pageMarkup, er
 		return pageMarkup{}, err
 	}
 	sealed := box.Seal(nil, nil, message, []byte(name))
-	return pageMarkup{name, base64.StdEncoding.EncodeToString(sealed), g.assetAlias(r.Host, "s"), func(target string) string { return g.assetAlias(r.Host, target) }}, nil
+	return pageMarkup{name: name, content: base64.StdEncoding.EncodeToString(sealed), sdk: g.assetAlias(r.Host, "s"), afterTitle: true}, nil
 }
 
 // 在短缓存期内复用同一资源 URL。随机化每次页面的地址会令浏览器缓存失效。

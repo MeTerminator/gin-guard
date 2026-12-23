@@ -22,11 +22,14 @@ func TestLoadRepoConfig(t *testing.T) {
 	if cfg.NavigatorCheck != "strict" || cfg.RiskThreshold != 50 {
 		t.Fatalf("默认 navigator_check/risk_threshold 不一致：%+v", cfg)
 	}
+	if !cfg.JSRequireCookie {
+		t.Fatalf("js_require_cookie 默认应为 true：%+v", cfg)
+	}
 	wantEnv := []string{
 		"JS_OBFUSCATION=vmp",
 		"VMP_DEPTH=random",
 		"VMP_REFLECTION=off",
-		"GUARD_CHECKS=navigator,automation,emulation,devtools,antihook,canvas,fingerprint,honeypot,behavior,cdp_port",
+		"GUARD_CHECKS=navigator,automation,emulation,devtools,antihook,canvas,fingerprint,honeypot,behavior,cdp_port,anti_debug",
 	}
 	if !slices.Equal(cfg.WorkerEnv(), wantEnv) {
 		t.Fatalf("WorkerEnv 不一致：%v", cfg.WorkerEnv())
@@ -49,12 +52,12 @@ func TestLoadConfigOverridesAndDefaults(t *testing.T) {
 		t.Fatalf("空/纯注释配置加载失败：%v, %+v", err, cfg)
 	}
 
-	write("store_type: redis\nredis_url: redis://127.0.0.1:6380/1\nproxy_js: false\nvmp_depth: 5\nvmp_reflection: source\njs_obfuscation: layered\nnavigator_check: antitamper\nrisk_threshold: 80\n")
+	write("store_type: redis\nredis_url: redis://127.0.0.1:6380/1\nproxy_js: false\njs_require_cookie: false\nvmp_depth: 5\nvmp_reflection: source\njs_obfuscation: layered\nnavigator_check: antitamper\nrisk_threshold: 80\n")
 	cfg, err = LoadConfig(path)
 	if err != nil {
 		t.Fatalf("合法配置加载失败：%v", err)
 	}
-	if cfg.StoreType != "redis" || cfg.RedisURL != "redis://127.0.0.1:6380/1" || cfg.ProxyJS || cfg.VMPDepth != "5" || cfg.VMPReflection != "source" || cfg.JSObfuscation != "layered" || cfg.NavigatorCheck != "antitamper" || cfg.RiskThreshold != 80 {
+	if cfg.StoreType != "redis" || cfg.RedisURL != "redis://127.0.0.1:6380/1" || cfg.ProxyJS || cfg.JSRequireCookie || cfg.VMPDepth != "5" || cfg.VMPReflection != "source" || cfg.JSObfuscation != "layered" || cfg.NavigatorCheck != "antitamper" || cfg.RiskThreshold != 80 {
 		t.Fatalf("字段覆盖不正确：%+v", cfg)
 	}
 	if cfg.Addr != DefaultConfig().Addr || cfg.Upstream != DefaultConfig().Upstream {
@@ -75,7 +78,7 @@ func TestLoadConfigOverridesAndDefaults(t *testing.T) {
 	if cfg.Checks.CDPPort || cfg.Checks.Honeypot || !cfg.Checks.Navigator || !cfg.Checks.Canvas {
 		t.Fatalf("未列出的检测模块应保留默认 true：%+v", cfg.Checks)
 	}
-	write("checks:\n  navigator: false\n  automation: false\n  emulation: false\n  devtools: false\n  antihook: false\n  canvas: false\n  fingerprint: false\n  honeypot: false\n  behavior: false\n  cdp_port: false\n")
+	write("checks:\n  navigator: false\n  automation: false\n  emulation: false\n  devtools: false\n  antihook: false\n  canvas: false\n  fingerprint: false\n  honeypot: false\n  behavior: false\n  cdp_port: false\n  anti_debug: false\n")
 	cfg, err = LoadConfig(path)
 	if err != nil {
 		t.Fatalf("全关 checks 失败：%v", err)

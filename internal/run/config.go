@@ -57,6 +57,7 @@ type CheckModules struct {
 	Honeypot    bool `yaml:"honeypot"`
 	Behavior    bool `yaml:"behavior"`
 	CDPPort     bool `yaml:"cdp_port"`
+	AntiDebug   bool `yaml:"anti_debug"`
 }
 
 // DefaultCheckModules 返回默认全开的前端检测模块配置。
@@ -72,6 +73,7 @@ func DefaultCheckModules() CheckModules {
 		Honeypot:    true,
 		Behavior:    true,
 		CDPPort:     true,
+		AntiDebug:   true,
 	}
 }
 
@@ -108,6 +110,9 @@ func (m CheckModules) EnabledNames() []string {
 	if m.CDPPort {
 		out = append(out, "cdp_port")
 	}
+	if m.AntiDebug {
+		out = append(out, "anti_debug")
+	}
 	return out
 }
 
@@ -119,7 +124,8 @@ type Config struct {
 	SQLitePath     string       `yaml:"sqlite_path"`
 	RedisURL       string       `yaml:"redis_url"`
 	JSTTL          string       `yaml:"js_ttl"`
-	ProxyJS        bool         `yaml:"proxy_js"`
+	ProxyJS         bool         `yaml:"proxy_js"`
+	JSRequireCookie bool         `yaml:"js_require_cookie"`
 	JSObfuscation  string       `yaml:"js_obfuscation"`
 	VMPDepth       VMPDepth     `yaml:"vmp_depth"`
 	VMPReflection  string       `yaml:"vmp_reflection"`
@@ -140,7 +146,8 @@ func DefaultConfig() Config {
 		SQLitePath:     "data/guard.db",
 		RedisURL:       "redis://127.0.0.1:6379/0",
 		JSTTL:          "60s",
-		ProxyJS:        true,
+		ProxyJS:         true,
+		JSRequireCookie: true,
 		JSObfuscation:  "vmp",
 		VMPDepth:       "random",
 		VMPReflection:  "off",

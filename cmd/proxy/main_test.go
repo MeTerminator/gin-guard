@@ -3,6 +3,8 @@ package main
 import (
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
+	"encoding/hex"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -61,13 +63,37 @@ func TestRouterRespectsConfigFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// 默认开启 js_require_cookie：无 Cookie 请求上游 JS 返回 412。
+	w412 := httptest.NewRecorder()
+	handler.ServeHTTP(w412, httptest.NewRequest("GET", "/app.js", nil))
+	if w412.Code != http.StatusPreconditionFailed || w412.Body.Len() != 0 {
+		t.Fatalf("js_require_cookie=true 时无 Cookie 应返回 412，得到 %d %q", w412.Code, w412.Body.String())
+	}
+	// 携带有效已配对 Cookie 后保留上游 JS 原文。
+	o, p := strings.Repeat("O", 43), strings.Repeat("P", 43)
+	if err := store.Set(t.Context(), "gin-guard:v1:page:"+digestForTest(o), `{"a":["`+digestForTest(p)+`"]}`, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	reqOK := httptest.NewRequest("GET", "/app.js", nil)
+	reqOK.Header.Set("Cookie", "GuardO="+o+"; GuardP="+p)
 	w := httptest.NewRecorder()
-	handler.ServeHTTP(w, httptest.NewRequest("GET", "/app.js", nil))
+	handler.ServeHTTP(w, reqOK)
 	if w.Code != http.StatusOK || w.Body.String() != rawJS {
-		t.Fatalf("proxy_js=false 时应保留上游 JS 原文，得到 %d %q", w.Code, w.Body.String())
+		t.Fatalf("proxy_js=false 且携带有效 Cookie 时应保留上游 JS 原文，得到 %d %q", w.Code, w.Body.String())
 	}
 	if !strings.Contains(w.Header().Get("Content-Type"), "javascript") {
 		t.Fatalf("意外的 Content-Type：%v", w.Header())
+	}
+	// 关闭 js_require_cookie 后无 Cookie 直接透传返回 200 原文。
+	cfg.JSRequireCookie = false
+	handlerOpen, err := router(cfg)(guard.New(key, store), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wOpen := httptest.NewRecorder()
+	handlerOpen.ServeHTTP(wOpen, httptest.NewRequest("GET", "/app.js", nil))
+	if wOpen.Code != http.StatusOK || wOpen.Body.String() != rawJS {
+		t.Fatalf("js_require_cookie=false 时应直接透传上游 JS，得到 %d %q", wOpen.Code, wOpen.Body.String())
 	}
 }
 
@@ -143,7 +169,7 @@ func TestAssetsBuildWithConfigChecks(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfgFile := filepath.Join(t.TempDir(), "config.yml")
-	content := "checks:\n  navigator: true\n  automation: false\n  emulation: false\n  devtools: false\n  antihook: false\n  canvas: false\n  fingerprint: false\n  honeypot: false\n  behavior: false\n  cdp_port: false\n"
+	content := "checks:\n  navigator: true\n  automation: false\n  emulation: false\n  devtools: false\n  antihook: false\n  canvas: false\n  fingerprint: false\n  honeypot: false\n  behavior: false\n  cdp_port: false\n  anti_debug: false\n"
 	if err := os.WriteFile(cfgFile, []byte(content), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -161,4 +187,9 @@ func TestAssetsBuildWithConfigChecks(t *testing.T) {
 	if w.Code != http.StatusOK || w.Body.Len() == 0 {
 		t.Fatalf("应返回动态构建并混淆的 guard.js，得到 status=%d len=%d", w.Code, w.Body.Len())
 	}
+}
+
+func digestForTest(value string) string {
+	sum := sha256.Sum256([]byte(value))
+	return hex.EncodeToString(sum[:])
 }

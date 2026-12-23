@@ -33,14 +33,15 @@ const (
 
 // Guard 由所有请求共享。私钥只保留在 Go 服务，store 保存会话摘要和一次性编号。
 type Guard struct {
-	key           *rsa.PrivateKey
-	store         Store
-	navMode       string
-	riskThreshold int
-	routes        cipher.AEAD
-	assetMu       sync.Mutex
-	assetNames    map[string]string
-	assetUntil    time.Time
+	key             *rsa.PrivateKey
+	store           Store
+	navMode         string
+	riskThreshold   int
+	jsRequireCookie bool
+	routes          cipher.AEAD
+	assetMu         sync.Mutex
+	assetNames      map[string]string
+	assetUntil      time.Time
 }
 
 // New 在启动时调用一次。调用方负责在服务退出时关闭 store。
@@ -48,7 +49,12 @@ func New(key *rsa.PrivateKey, store Store) *Guard {
 	if key == nil || key.N.BitLen() < 2048 || store == nil {
 		panic("guard 需要至少 2048 位 RSA 私钥和 Store")
 	}
-	return &Guard{key: key, store: store, riskThreshold: defaultRiskThreshold, routes: routeCipher(key)}
+	return &Guard{key: key, store: store, riskThreshold: defaultRiskThreshold, jsRequireCookie: true, routes: routeCipher(key)}
+}
+
+// SetJSRequireCookie 控制上游透传/代理的 JS 请求是否必须携带已验证的 GuardO/GuardP Cookie。
+func (g *Guard) SetJSRequireCookie(enabled bool) {
+	g.jsRequireCookie = enabled
 }
 
 // PublicKey 只将公钥发给浏览器，供 client.js 加密请求。
