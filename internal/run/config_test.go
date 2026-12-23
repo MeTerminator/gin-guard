@@ -29,7 +29,7 @@ func TestLoadRepoConfig(t *testing.T) {
 		"JS_OBFUSCATION=vmp",
 		"VMP_DEPTH=random",
 		"VMP_REFLECTION=off",
-		"GUARD_CHECKS=navigator,automation,emulation,devtools,antihook,canvas,fingerprint,honeypot,behavior,cdp_port,anti_debug",
+		"GUARD_CHECKS=navigator,automation,emulation,devtools,antihook,canvas,fingerprint,honeypot,behavior,anti_debug",
 	}
 	if !slices.Equal(cfg.WorkerEnv(), wantEnv) {
 		t.Fatalf("WorkerEnv 不一致：%v", cfg.WorkerEnv())
@@ -70,13 +70,13 @@ func TestLoadConfigOverridesAndDefaults(t *testing.T) {
 		t.Fatalf("字符串 vmp_depth 加载失败：%v, %+v", err, cfg)
 	}
 
-	write("checks:\n  cdp_port: false\n  honeypot: false\n")
+	write("checks:\n  cdp_port: true\n  honeypot: false\n")
 	cfg, err = LoadConfig(path)
 	if err != nil {
-		t.Fatalf("局部关闭 checks 失败：%v", err)
+		t.Fatalf("局部修改 checks 失败：%v", err)
 	}
-	if cfg.Checks.CDPPort || cfg.Checks.Honeypot || !cfg.Checks.Navigator || !cfg.Checks.Canvas {
-		t.Fatalf("未列出的检测模块应保留默认 true：%+v", cfg.Checks)
+	if !cfg.Checks.CDPPort || cfg.Checks.Honeypot || !cfg.Checks.Navigator || !cfg.Checks.Canvas {
+		t.Fatalf("未列出的检测模块应保留默认值：%+v", cfg.Checks)
 	}
 	write("checks:\n  navigator: false\n  automation: false\n  emulation: false\n  devtools: false\n  antihook: false\n  canvas: false\n  fingerprint: false\n  honeypot: false\n  behavior: false\n  cdp_port: false\n  anti_debug: false\n")
 	cfg, err = LoadConfig(path)

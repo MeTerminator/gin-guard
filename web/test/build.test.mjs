@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { createContext, runInContext } from 'node:vm'
 import {
   ALL_CHECKS,
+  DEFAULT_CHECKS,
   buildSDK,
   loadChecksFromYAML,
   parseChecksEnv
@@ -86,22 +87,22 @@ test('buildSDK 全部关闭时不注入任何检测模块且可正常执行', as
 })
 
 test('parseChecksEnv 与 loadChecksFromYAML 正确解析及拒绝非法模块', async () => {
-  assert.deepEqual(parseChecksEnv(undefined), ALL_CHECKS)
-  assert.deepEqual(parseChecksEnv(''), ALL_CHECKS)
+  assert.deepEqual(parseChecksEnv(undefined), DEFAULT_CHECKS)
+  assert.deepEqual(parseChecksEnv(''), DEFAULT_CHECKS)
   assert.deepEqual(parseChecksEnv('none'), [])
   assert.deepEqual(parseChecksEnv('cdp_port, navigator'), ['navigator', 'cdp_port'])
   assert.throws(() => parseChecksEnv('unknown_check'), /未知检测模块/)
 
   const repoCfg = fileURLToPath(new URL('../../data/config.yml', import.meta.url))
-  assert.deepEqual(await loadChecksFromYAML(repoCfg), ALL_CHECKS)
+  assert.deepEqual(await loadChecksFromYAML(repoCfg), DEFAULT_CHECKS)
 
   const dir = await mkdtemp(path.join(os.tmpdir(), 'guard-checks-'))
   try {
     const partial = path.join(dir, 'partial.yml')
-    await writeFile(partial, 'checks:\n  cdp_port: false\n  honeypot: false\n')
+    await writeFile(partial, 'checks:\n  cdp_port: true\n  honeypot: false\n')
     const got = await loadChecksFromYAML(partial)
-    assert.ok(!got.includes('cdp_port') && !got.includes('honeypot'))
-    assert.equal(got.length, ALL_CHECKS.length - 2)
+    assert.ok(got.includes('cdp_port') && !got.includes('honeypot'))
+    assert.equal(got.length, ALL_CHECKS.length - 1)
 
     const bad = path.join(dir, 'bad.yml')
     await writeFile(bad, 'checks:\n  nope: true\n')

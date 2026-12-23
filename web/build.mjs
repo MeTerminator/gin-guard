@@ -21,7 +21,10 @@ export const ALL_CHECKS = [
   'anti_debug'
 ]
 
+export const DEFAULT_CHECKS = ALL_CHECKS.filter((name) => name !== 'cdp_port')
+
 const CHECK_SET = new Set(ALL_CHECKS)
+const DEFAULT_SET = new Set(DEFAULT_CHECKS)
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const clientPath = path.join(__dirname, 'client.js')
 const checksDir = path.join(__dirname, 'checks')
@@ -42,9 +45,9 @@ export function normalizeChecks(checks) {
 }
 
 export function parseChecksEnv(raw) {
-  if (raw === undefined || raw === null) return [...ALL_CHECKS]
+  if (raw === undefined || raw === null) return [...DEFAULT_CHECKS]
   const trimmed = String(raw).trim()
-  if (trimmed === '') return [...ALL_CHECKS]
+  if (trimmed === '') return [...DEFAULT_CHECKS]
   if (trimmed === 'none') return []
   const items = trimmed
     .split(',')
@@ -57,10 +60,10 @@ export async function loadChecksFromYAML(configPath) {
   const text = await readFile(configPath, 'utf8')
   const doc = parseYAML(text)
   if (!doc || typeof doc !== 'object' || Array.isArray(doc)) {
-    return [...ALL_CHECKS]
+    return [...DEFAULT_CHECKS]
   }
   if (!('checks' in doc)) {
-    return [...ALL_CHECKS]
+    return [...DEFAULT_CHECKS]
   }
   const checksObj = doc.checks
   if (!checksObj || typeof checksObj !== 'object' || Array.isArray(checksObj)) {
@@ -74,7 +77,7 @@ export async function loadChecksFromYAML(configPath) {
       throw new Error(`检测模块 ${key} 必须是布尔值`)
     }
   }
-  return ALL_CHECKS.filter((name) => checksObj[name] !== false)
+  return ALL_CHECKS.filter((name) => (name in checksObj ? checksObj[name] : DEFAULT_SET.has(name)))
 }
 
 function buildWorkerSource(hasNav, hasFp) {

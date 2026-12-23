@@ -72,7 +72,7 @@ func DefaultCheckModules() CheckModules {
 		Fingerprint: true,
 		Honeypot:    true,
 		Behavior:    true,
-		CDPPort:     true,
+		CDPPort:     false,
 		AntiDebug:   true,
 	}
 }

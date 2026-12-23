@@ -52,7 +52,7 @@ checks:
   fingerprint: true  # WebGL/时区 Worker 一致性及媒体编解码/matchMedia/screen 综合指纹
   honeypot: true     # 离屏隐藏蜜罐 DOM（仅在 200 业务页挂载）
   behavior: true     # 页面交互行为遥测（isTrusted 事件统计与可见性计数）
-  cdp_port: true     # 本机 CDP 远程调试端口探测（127.0.0.1:9222/json，仅在 200 业务页执行）
+  cdp_port: false    # 本机 CDP 远程调试端口探测（127.0.0.1:9222/json，默认关闭，开启后仅在 200 业务页执行）
   anti_debug: true   # 主动反调试（原生 debugger 定时与采集期断点及暂停耗时检测）
 
 # RSA 私钥 PEM 文件路径（至少 2048 位，支持未加密的 PKCS#1/PKCS#8；留空则每次启动临时生成）

@@ -8,7 +8,7 @@
 - **全 POST 动态密钥传输**：所有同源 `/api/*` 请求（`GET`/`HEAD`/`POST`/`PUT`/`PATCH`/`DELETE`）统一转换为 `POST /api/<RSA-OAEP-256 时间密钥包>`，真实方法、路径、查询串、请求体与响应均使用 `dir` + `A256GCM` JWE 封装，配合原子 `SetNX` 防重放。
 - **412 挑战与会话配对**：首次导航下发 `HttpOnly` 的 `GuardO` 与随机层数的字节码挑战页（`412`），浏览器完成环境核验并生成 `GuardP` 后重载放行。同一已验证会话保留最近 16 个有效 `GuardP`（并将当前携带的 `GuardP` 刷新保活），兼容查看页面源代码、刷新、多标签页与后退。
 - **保留原始资源路径与上游缓存**：HTML 中仅中间件注入的 SDK 使用 `/~` 加密别名，上游原本的 `<script>`、`<link>`、`<img>` 等保持原始路径；静态资源及经编译的上游 JS 透传上游的 `Cache-Control`、`Expires`、`Vary`、`ETag`、`Last-Modified`、`If-None-Match`、`If-Modified-Since` 与 `304 Not Modified`。
-- **模块化 JS 检测（代码注入控制）**：11 个前端检测模块在 `data/config.yml` 的 `checks` 下独立开关（默认全开）。关闭的模块在构建期直接不 `import`、不写入打包产物，而非运行时布尔判断。
+- **模块化 JS 检测（代码注入控制）**：11 个前端检测模块在 `data/config.yml` 的 `checks` 下独立开关（除 `cdp_port` 默认 `false` 外其余默认开启）。关闭的模块在构建期直接不 `import`、不写入打包产物，而非运行时布尔判断。
 - **业务 JS 保护**：内置基于字节码虚拟机的编译器（默认 `vmp`，可选 `standard` / `strong` / `layered`），并支持随机嵌套层数与可选源码反射模式。
 - **可切换存储后端**：支持 `sqlite`（零依赖纯 Go，适合本地开发测试）与 `redis`（适合生产与多实例部署）。
 
@@ -107,7 +107,7 @@ go run ./cmd/proxy -config /path/to/config.yml
 
 ### 前端检测模块（`checks`）
 
-所有模块默认 `true`。设为 `false` 后，[web/build.mjs](web/build.mjs) 会在构建期通过虚拟注册表剔除该模块的 `import` 与对应代码（关闭 `navigator` 和 `fingerprint` 时连 Blob Worker 代码都不会打入）：
+除 `cdp_port` 默认 `false` 外，其余模块默认 `true`。设为 `false` 后，[web/build.mjs](web/build.mjs) 会在构建期通过虚拟注册表剔除该模块的 `import` 与对应代码（关闭 `navigator` 和 `fingerprint` 时连 Blob Worker 代码都不会打入）：
 
 | 模块名 | 对应文件 | 检测内容 |
 | --- | --- | --- |
@@ -120,7 +120,7 @@ go run ./cmd/proxy -config /path/to/config.yml
 | `fingerprint` | [web/checks/fingerprint.js](web/checks/fingerprint.js) | WebGL/时区 Worker 跨线程一致性、软件渲染检测与媒体编解码/`matchMedia`/`screen`/存储综合指纹 |
 | `honeypot` | [web/checks/honeypot.js](web/checks/honeypot.js) | 离屏隐藏蜜罐 DOM（仅在 `200` 业务页面挂载） |
 | `behavior` | [web/checks/behavior.js](web/checks/behavior.js) | `isTrusted` 交互事件统计与页面可见性变化计数 |
-| `cdp_port` | [web/checks/cdp_port.js](web/checks/cdp_port.js) | 本机 CDP 远程调试端口探测（`127.0.0.1:9222/json`，仅在 `200` 业务页面执行） |
+| `cdp_port` | [web/checks/cdp_port.js](web/checks/cdp_port.js) | 本机 CDP 远程调试端口探测（`127.0.0.1:9222/json`，默认 `false`，开启后仅在 `200` 业务页面执行） |
 | `anti_debug` | [web/checks/anti_debug.js](web/checks/anti_debug.js) | 主动反调试（原生 `debugger` 定时与采集期断点及暂停耗时检测，不依赖 `eval`） |
 
 修改 `checks` 后重启代理即可生效。也可以用 CLI 预览或输出自定义组合的 SDK：
