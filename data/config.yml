@@ -1,0 +1,59 @@
+# 反向代理监听地址（格式：host:port）
+addr: "127.0.0.1:8080"
+
+# 目标上游服务地址（仅填写协议、主机和可选端口，例如 http://127.0.0.1:9000）
+upstream: "http://127.0.0.1:9000"
+
+# 存储后端类型："sqlite"（本地开发测试，无需安装 Redis）或 "redis"（生产/多实例推荐）
+store_type: "sqlite"
+
+# SQLite 数据库文件路径（仅 store_type 为 "sqlite" 时生效，自动创建父目录）
+sqlite_path: "data/guard.db"
+
+# Redis 连接地址（仅 store_type 为 "redis" 时生效；多实例需共用同一个库）
+redis_url: "redis://127.0.0.1:6379/0"
+
+# JS 混淆产物的刷新间隔及浏览器缓存时长（Go duration 格式，至少 1s）
+js_ttl: "60s"
+
+# 是否改写/编译上游的 HTML 内联脚本与外链 JS（使用 SRI 校验时可设为 false）
+proxy_js: true
+
+# 业务 JS 的保护模式：vmp（字节码虚拟机，默认）、standard、strong、layered
+js_obfuscation: "vmp"
+
+# VMP 嵌套层数："random"（每次随机 5~10 层）或 1~10 的整数
+vmp_depth: "random"
+
+# VMP 源码反射模式："off"（默认，不下发原文）或 "source"（附带函数与类的源码文本）
+vmp_reflection: "off"
+
+# navigator 环境与反 Hook 检测模式：
+#   "strict"     - 拦截篡改/Hook 与自动化特征（默认）
+#   "antitamper" - 仅拦截篡改/Hook/跨上下文不一致，自动化特征仅记录日志
+#   "log"        - 仅记录命中项，不拦截请求
+#   "off"        - 关闭校验
+navigator_check: "strict"
+
+# 触发 403 拦截的风险分阈值（tamper 项一般 55~80 分，automation 项 30~50 分，软信号 10~30 分）
+risk_threshold: 50
+
+# 前端 JS 检测模块开关（构建期代码注入：设为 false 的模块不会注入到下发的 guard.js 中，修改后需重启代理）
+checks:
+  navigator: true    # navigator 原型/描述符反 Hook、只读性、iframe 与 Worker 一致性及摘要
+  automation: true   # 自动化框架特征（Selenium/CDC/Playwright/CDP/Phantom/Nightmare/TestCafe 等）
+  emulation: true    # JS 补环境框架特征（jsdom/RSVM/sdenv/ParseHub/ES6 Event/空桩函数）
+  devtools: true     # 反调试与 DevTools 探测（控制台 API、console 篡改、Error.stack 陷阱）
+  antihook: true     # 全局对象只读性、Function/apply/eval/DOM 反 Hook、RNG 常量检查
+  canvas: true       # Canvas API 原生形态、像素校验与双画布抗噪点检测
+  fingerprint: true  # WebGL/时区 Worker 一致性及媒体编解码/matchMedia/screen 综合指纹
+  honeypot: true     # 离屏隐藏蜜罐 DOM（仅在 200 业务页挂载）
+  behavior: true     # 页面交互行为遥测（isTrusted 事件统计与可见性计数）
+  cdp_port: true     # 本机 CDP 远程调试端口探测（127.0.0.1:9222/json，仅在 200 业务页执行）
+
+# RSA 私钥 PEM 文件路径（至少 2048 位，支持未加密的 PKCS#1/PKCS#8；留空则每次启动临时生成）
+guard_key_file: ""
+
+# HTTPS 证书链与私钥文件路径（留空使用 HTTP；如启用必须两项同时填写）
+tls_cert_file: ""
+tls_key_file: ""

@@ -1,0 +1,17 @@
+node_modules/
+public/guard.js
+dev/
+
+.DS_Store
+__pycache__/
+*.pyc
+
+*.pem
+*.key
+dump.rdb
+
+test262-results*.jsonl
+data/*.db
+data/*.db-wal
+data/*.db-shm
+data/*.db-journal

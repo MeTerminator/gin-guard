@@ -1,0 +1,26 @@
+{
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node web/build.mjs",
+    "test": "node --test web/test/*.test.mjs compiler/*.test.mjs compiler/vmp/*.test.mjs",
+    "test:chrome": "GUARD_BROWSER=1 go test -count=1 -v ./cmd/proxy",
+    "test:test262": "node compiler/vmp/test262-all.mjs",
+    "test:test262:eval": "node --expose-gc compiler/vmp/check-test262.mjs",
+    "vmp": "node compiler/vmp/cli.mjs"
+  },
+  "dependencies": {
+    "@babel/core": "^7.29.21",
+    "@babel/plugin-transform-block-scoping": "^7.29.20",
+    "@babel/preset-env": "^7.29.20",
+    "acorn": "^8.19.2",
+    "esbuild": "^0.28.2",
+    "eslint-scope": "^8.4.0",
+    "javascript-obfuscator": "^4.2.2",
+    "jose": "^6.3.1",
+    "yaml": "^2.9.1"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.1"
+  }
+}

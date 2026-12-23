@@ -1,0 +1,191 @@
+<!-- 只供 Chrome 测试使用。JSON 是数据，必须逐字保留。 -->
+<script type="application/json" id="probe-data">{"units":5,"rate":3}</script>
+<script id="probe-first" nonce="test-fixture">
+  /* 原始脚本标记-A */
+  const probeConfig = JSON.parse(document.getElementById('probe-data').textContent)
+  globalThis.inlineProbe = { order: ['classic'], sdkReady: typeof Guard.request === 'function' }
+</script>
+
+<!-- 即使出现在普通脚本之前，模块也应在页面解析和 demo.js 加载完成后才运行。 -->
+<script type="module" id="probe-module">
+  /* 原始脚本标记-B */
+  globalThis.inlineProbe.order.push('module')
+  globalThis.inlineProbe.moduleReady = import.meta.url === location.href &&
+    typeof document.getElementById('get').onclick === 'function'
+</script>
+<script id="probe-second">
+  /* 原始脚本标记-C */
+  (() => {
+    const probe = globalThis.inlineProbe
+    probe.order.push('second')
+    const {units, rate} = probeConfig
+    let subtotal = units * rate
+    // 固定的本地测试数据，验证运行时拼接、读取和写回局部变量。
+    probe.evaluated = eval('subtotal += ' + rate + '; subtotal * 2')
+    probe.updated = subtotal
+    const multiply = new Function('count', 'return count * ' + rate)
+    probe.constructed = multiply(units)
+
+    // 类在直接 eval 中定义，返回后仍能读取外层 rate。子类先解构参数，
+    // 再把剩余属性传给父类，最后通过私有字段保存附加费用。
+    const Receipt = eval(`
+      class Base {
+        constructor({ units, rate }) { this.amount = units * rate }
+        total() { return this.amount }
+      }
+      class Invoice extends Base {
+        #fee
+        constructor({ fee = 2, ...row }) {
+          super(row)
+          this.#fee = fee
+        }
+        total() { /* 动态方法标记 */ return super.total() + this.#fee + rate }
+      }
+      Invoice
+    `)
+    probe.classTotal = new Receipt(probeConfig).total()
+    // 外层是普通脚本，extends 表达式里的构造器也应按严格模式运行。
+    // 这里用直接 eval 同时检查动态解析和真实页面里的异常类型。
+    probe.strictClass = eval(`
+      class StrictChild extends (function () { return arguments.callee }) {}
+      let rejected = false
+      try { new StrictChild() } catch (e) { rejected = e instanceof TypeError }
+      rejected
+    `)
+    // 字符串构造器使用简单形参时，arguments 与形参双向同步。
+    probe.argument = new Function('n', 'arguments[0]++; return n')(probeConfig.units)
+    const key = Symbol('账单')
+    probe.computed = ({ [key]: () => subtotal })[key].name
+    const discount = new Function(
+      '{ units: count, ...rest }',
+      '[rebate = 2] = []',
+      '/* 动态函数标记 */ return count * rest.rate - rebate'
+    )
+    probe.discounted = [discount(probeConfig), discount(probeConfig, [4])]
+    // 保留对象供未编译的测试代码核对实际执行的包装函数。业务看到的反射结果另测。
+    globalThis.probeBusiness = { method: Receipt.prototype.total, discount }
+
+    // 验证动态经典脚本插入时立即执行，并确实替换了节点内的源码。
+    const script = document.createElement('script')
+    script.id = 'probe-generated'
+    const source = 'globalThis.inlineProbe.order.push("generated"); globalThis.inlineProbe.dynamic = ' + subtotal
+    script.textContent = source
+    document.head.appendChild(script)
+    probe.transformed = script.textContent !== source
+    probe.order.push('appended')
+    // 动态模块异步执行，加载时仍能看到普通脚本声明的全局 const。
+    const mod = document.createElement('script')
+    mod.id = 'probe-generated-module'
+    mod.type = 'module'
+    // 异步生成器先等待一个 Promise，再委托给普通数组。提前退出 for await
+    // 应当关闭生成器并运行 finally，不会再读取最后一项。
+    const moduleSource = `
+      export const n = await Promise.resolve(probeConfig.units)
+      globalThis.inlineProbe.moduleValue = n + 7
+      async function* rows({ units, rate }) {
+        try {
+          yield { total: await Promise.resolve(units) }
+          yield* [{ total: units * rate }, { total: -1 }]
+        } finally {
+          globalThis.inlineProbe.closed = true
+        }
+      }
+      const values = []
+      {
+        // 退出循环先关闭生成器，退出块再等待资源异步释放。检查两件事的先后顺序。
+        await using report = {
+          async [Symbol.asyncDispose]() {
+            globalThis.inlineProbe.disposedAfterClose = await Promise.resolve(globalThis.inlineProbe.closed)
+          }
+        }
+        for await (const { total } of rows(probeConfig)) {
+          values.push(total)
+          if (values.length === 2) break
+        }
+      }
+      globalThis.inlineProbe.rows = values
+    `
+    mod.text = moduleSource
+    document.head.append(mod)
+    probe.moduleTransformed = mod.text !== moduleSource
+    setTimeout('globalThis.inlineProbe.timer = probeConfig.units', 0)
+  })()
+</script>
+
+<!-- 同一段业务代码还会在空白页面原样执行，逐字符比对 Chrome 的原生反射结果。 -->
+<script id="probe-reflection">
+  ;(async () => {
+    // 以下空格、换行和注释都属于断言的一部分，不要自动格式化。
+    function  subtotal ( count , unit = 3 ) {
+      /* 反射标记-普通函数 */ return count * unit
+    }
+    const plus = ( x ) => /* 反射标记-箭头 */ x + 1
+    class  Order {
+      #fee = 2
+      total ( value ) { /* 反射标记-类方法 */ return value + this.#fee }
+    }
+    async function  quote ( value ) {
+      /* 反射标记-异步 */ return await Promise.resolve(value + 4)
+    }
+    function * amounts ( n ) { /* 反射标记-生成器 */ yield n; yield n + 1 }
+    async function * batches ( n ) {
+      /* 反射标记-异步生成器 */ yield await Promise.resolve(n * 2)
+    }
+    const factor = 7
+    const compute = eval('( function  compute ( value ) { /* 反射标记-求值 */ return value * ' + factor + ' } )')
+    const Voucher = eval(`( class  Voucher {
+      #amount = ${factor}
+      apply ( n ) { /* 反射标记-动态方法 */ return n - this.#amount }
+    } )`)
+    const adjust = new Function('n', '/* 反射标记-构造器 */ return n - 2')
+    const functions = {
+      subtotal, plus, Order, method: Order.prototype.total, quote, amounts, batches,
+      compute, Voucher, apply: Voucher.prototype.apply, adjust
+    }
+    globalThis.probeFunctions = functions
+    const texts = {}
+    const text = Function.prototype.toString
+    for (const [key, fn] of Object.entries(functions)) {
+      texts[key] = [fn.toString(), String(fn), Function.prototype.toString.call(fn), text.call(fn)]
+    }
+    const values = [
+      subtotal(5), plus(3), new Order().total(8), await quote(4),
+      [...amounts(2)], (await batches(3).next()).value, compute(2), new Voucher().apply(12), adjust(9)
+    ]
+    // 只有允许反射时才将源码作为程序重新解析。业务结果与新函数再次反射的文本都必须一致。
+    let rebuilt = null
+    if (globalThis.probeSourceEnabled) {
+      try {
+        const copy = eval('(' + subtotal.toString() + ')')
+        const Model = eval('(' + String(Order) + ')')
+        const calculated = eval('(' + Function.prototype.toString.call(compute) + ')(3)')
+        rebuilt = [copy(4, 5), new Model().total(10), calculated, copy.toString()]
+      } catch (error) {
+        // 保留原始反射结果供测试定位差异，不把重建异常变成等待超时。
+        rebuilt = { error: String(error) }
+      }
+    }
+    globalThis.probeReflection = { texts, values, rebuilt }
+  })()
+</script>
+
+<!-- 独立 script 有自己的指令表。它读取上一段中创建的函数，不能丢失所属页面的反射信息。 -->
+<script id="probe-reflection-reader">
+  ;(() => {
+    const cached = Function.prototype.toString
+    const texts = {}
+    for (const [name, fn] of Object.entries(globalThis.probeFunctions)) {
+      texts[name] = [fn.toString(), String(fn), Function.prototype.toString.call(fn), cached.call(fn)]
+    }
+    globalThis.probeCrossScript = texts
+  })()
+</script>
+
+<!-- Chrome 测试还会把这段编译结果放进禁用字符串求值的页面，核对两种环境的行为。 -->
+<script id="probe-policy" nonce="test-fixture">
+  globalThis.dynamicPolicy = []
+  try { dynamicPolicy.push(eval('1 + 2')) }
+  catch (e) { dynamicPolicy.push(e.name) }
+  try { dynamicPolicy.push(new Function('return 7')()) }
+  catch (e) { dynamicPolicy.push(e.name) }
+</script>

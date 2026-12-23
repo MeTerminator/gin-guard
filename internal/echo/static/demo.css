@@ -1,0 +1,4 @@
+body { margin: 10vh auto; max-width: 40rem; padding: 1rem; color: #16334a; font: 1rem/1.6 system-ui; }
+input, button, pre { padding: .7rem; border: 1px solid #bed0dc; border-radius: .4rem; font-size: 1rem; }
+button { background: #075e60; color: white; cursor: pointer; }
+pre { background: #eff6fa; white-space: pre-wrap; overflow-wrap: anywhere; }
