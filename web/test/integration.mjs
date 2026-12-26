@@ -91,7 +91,7 @@ async function navigate(status) {
     js = await sdk(path)
     const copies = new Set([js])
     for (let i = 0; i < 5; i++) copies.add(await sdk(path))
-    assert.ok(copies.size <= 2)
+    assert.equal(copies.size, 1)
   } else {
     assert.ok(html.includes('<main>'))
     assert.ok(html.includes('<script src="/assets/demo.js">'))
@@ -172,4 +172,13 @@ for (const [url, options] of wires) {
   seenPaths.add(url.pathname)
 }
 assert.equal(seenPaths.size, wires.length)
+// 第二个独立浏览器会话必须拿到不同的 SDK，且不能复用前一个会话的地址。
+const previousSDK = js
+const previousPath = sdkPath
+server = client = ''
+await navigate(412)
+assert.notEqual(sdkPath, previousPath)
+assert.ok(js !== previousSDK)
+assert.equal((await network(previousPath)).status, 412)
+assert.equal(reloads, 2)
 console.log('Integration passed')

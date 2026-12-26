@@ -41,7 +41,7 @@ func TestUpstreamPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	o, p := strings.Repeat("o", 43), strings.Repeat("p", 43)
-	if err := store.Set(t.Context(), "gin-guard:v1:page:"+digest(o), digest(p), time.Minute); err != nil {
+	if err := store.Set(t.Context(), "gin-guard:v1:page:"+digest(o), testActivePage(p), time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	req := httptest.NewRequest("GET", "https://example.org/page", nil)
@@ -144,7 +144,7 @@ func TestPageTokenSlidingWindowAndViewSource(t *testing.T) {
 	g := New(key, store)
 	o := strings.Repeat("O", 43)
 	initialP := strings.Repeat("A", 43)
-	if err := store.Set(t.Context(), "gin-guard:v1:page:"+digest(o), digest(initialP), time.Minute); err != nil {
+	if err := store.Set(t.Context(), "gin-guard:v1:page:"+digest(o), testActivePage(initialP), time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	// 模拟连续 20 次查看页面源代码（每次都带同一个旧 P，且不执行新 JS）。
@@ -183,7 +183,7 @@ func TestJSRequireCookieFlag(t *testing.T) {
 	}
 	store := newTestSQLite(t)
 	o, p := strings.Repeat("O", 43), strings.Repeat("P", 43)
-	if err := store.Set(t.Context(), "gin-guard:v1:page:"+digest(o), digest(p), time.Minute); err != nil {
+	if err := store.Set(t.Context(), "gin-guard:v1:page:"+digest(o), testActivePage(p), time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

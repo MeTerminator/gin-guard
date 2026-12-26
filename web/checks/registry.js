@@ -2,6 +2,7 @@
 // 使用 esbuild 构建 SDK 时，web/build.mjs 会根据 config.yml 启用列表动态替换此模块，
 // 未启用的检测模块不会被 import 或打包进最终产物。
 
+import { runProbes } from './order.js'
 import { startWorkerProbe, getWorkerProbe } from './worker.js'
 import { collectNavigator } from './navigator.js'
 import { startAutomation, collectAutomation } from './automation.js'
@@ -47,13 +48,15 @@ export function installPageHooks() {
 
 export async function collectProbes(env = globalThis, workerOverride) {
   const flags = new Set()
-  collectAutomation(env, flags)
-  collectEmulation(env, flags)
-  collectDevtools(env, flags)
-  collectAntiHook(env, flags)
-  collectCanvas(env, flags)
-  collectCdpPort(env, flags)
-  collectAntiDebug(env, flags)
+  runProbes([
+    collectAutomation,
+    collectEmulation,
+    collectDevtools,
+    collectAntiHook,
+    collectCanvas,
+    collectCdpPort,
+    collectAntiDebug
+  ], env, flags)
 
   const workerData =
     workerOverride !== undefined

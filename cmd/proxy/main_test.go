@@ -71,7 +71,7 @@ func TestRouterRespectsConfigFile(t *testing.T) {
 	}
 	// 携带有效已配对 Cookie 后保留上游 JS 原文。
 	o, p := strings.Repeat("O", 43), strings.Repeat("P", 43)
-	if err := store.Set(t.Context(), "gin-guard:v1:page:"+digestForTest(o), `{"a":["`+digestForTest(p)+`"]}`, time.Minute); err != nil {
+	if err := store.Set(t.Context(), "gin-guard:v1:page:"+digestForTest(o), `{"version":4,"plan":"AAECAwQFBgABAgM=","a":["`+digestForTest(p)+`"]}`, time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	reqOK := httptest.NewRequest("GET", "/app.js", nil)

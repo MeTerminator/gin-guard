@@ -54,3 +54,18 @@ func TestInjectHTMLRejectsUnsafeInput(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionPlacement(t *testing.T) {
+	const prefix = `<head><meta name="a"><meta charset="utf-8"/><meta name="b"><meta http-equiv="Content-Security-Policy" content="script-src 'self'"/>`
+	const meta = `<meta name="viewport" content="width=device-width">`
+	const title = `<title>原始标题</title>`
+	const tail = `<base href="/"><script nonce="abc">app()</script></head>`
+	const sdk = `<meta name="n" content="c"><script src="/~sdk" nonce="abc"></script>`
+	for i, middle := range []string{sdk + meta + title, meta + sdk + title, meta + title + sdk} {
+		tags := pageMarkup{name: "n", content: "c", sdk: "/~sdk", randomize: true, placement: uint32(i)}
+		got, err := injectHTML([]byte(prefix+meta+title+tail), tags, nil)
+		if err != nil || string(got) != prefix+middle+tail {
+			t.Fatalf("插入位置 %d：%s，%v", i, got, err)
+		}
+	}
+}

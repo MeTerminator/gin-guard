@@ -123,6 +123,8 @@ type Config struct {
 	StoreType      string       `yaml:"store_type"`
 	SQLitePath     string       `yaml:"sqlite_path"`
 	RedisURL       string       `yaml:"redis_url"`
+	SDKWorkers     int          `yaml:"sdk_workers"`
+	SDKPoolSize    int          `yaml:"sdk_pool_size"`
 	JSTTL          string       `yaml:"js_ttl"`
 	ProxyJS         bool         `yaml:"proxy_js"`
 	JSRequireCookie bool         `yaml:"js_require_cookie"`
@@ -146,6 +148,8 @@ func DefaultConfig() Config {
 		SQLitePath:     "data/guard.db",
 		RedisURL:       "redis://127.0.0.1:6379/0",
 		JSTTL:          "60s",
+		SDKPoolSize:    guard.DefaultSDKPoolSize,
+		SDKWorkers:     1,
 		ProxyJS:         true,
 		JSRequireCookie: true,
 		JSObfuscation:  "vmp",
@@ -215,6 +219,12 @@ func (c Config) Validate() error {
 		}
 	default:
 		return errors.New("store_type 只能是 sqlite 或 redis")
+	}
+	if c.SDKPoolSize < 1 || c.SDKPoolSize > guard.MaxSDKPoolSize {
+		return fmt.Errorf("sdk_pool_size 必须在 1 到 %d 之间", guard.MaxSDKPoolSize)
+	}
+	if c.SDKWorkers < 1 || c.SDKWorkers > guard.MaxSDKWorkers || c.SDKWorkers > c.SDKPoolSize {
+		return fmt.Errorf("sdk_workers 必须在 1 到 %d 之间且不能超过 sdk_pool_size", guard.MaxSDKWorkers)
 	}
 	ttl, err := time.ParseDuration(c.JSTTL)
 	if err != nil || ttl < time.Second {

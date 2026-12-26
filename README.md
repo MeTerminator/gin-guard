@@ -7,6 +7,9 @@
 - **纯反向代理接入**：业务页面与后端 API 继续使用原生 `fetch`、`XMLHttpRequest`、`navigator.sendBeacon` 和标准 HTTP 参数，代理层统一解密并转发。
 - **全 POST 动态密钥传输**：所有同源 `/api/*` 请求（`GET`/`HEAD`/`POST`/`PUT`/`PATCH`/`DELETE`）统一转换为 `POST /api/<RSA-OAEP-256 时间密钥包>`，真实方法、路径、查询串、请求体与响应均使用 `dir` + `A256GCM` JWE 封装，配合原子 `SetNX` 防重放。
 - **412 挑战与会话配对**：首次导航下发 `HttpOnly` 的 `GuardO` 与随机层数的字节码挑战页（`412`），浏览器完成环境核验并生成 `GuardP` 后重载放行。同一已验证会话保留最近 16 个有效 `GuardP`（并将当前携带的 `GuardP` 刷新保活），兼容查看页面源代码、刷新、多标签页与后退。
+- **按会话随机化**：SDK 加密地址绑定当前 `GuardO`。每个会话随机排列七个同步检查槽位，跳过配置关闭的模块。Worker、启动钩子和依赖其他结果的检查保持原有顺序。后台预编译时随机改变模块排列、语法压缩选项、标识符和字符串池包装方式。每份 SDK 只从池中领取一次。
+- **页面协议 v4**：页面帧首字节和会话记录的 `version` 均为 `4`，旧会话需要重新挑战。部署时同步更新 Go 网关、Node Worker 和前端源码。SDK 与加密 meta 一起插入，在字符集和 CSP 声明之后、首个 base 或业务脚本之前，按会话选择标题或普通 meta 前后的可用位置。仅有一个安全位置时使用该位置。
+- **GuardP 派生**：每次导航生成新的 32 字节随机种子。会话方案指定 4～8 轮 SHA-256、SHA-384 或 SHA-512，每轮随机排列种子两半与上一轮摘要（首轮使用固定协议标识），最后取前 32 字节。Redis 或 SQLite 的页面记录保存方案和凭据摘要，挑战期为 5 分钟，核验通过后为 8 小时，正常整页导航续期。浏览器可以读取方案，服务端仍以 O/P 配对和配置的环境核验为准。
 - **保留原始资源路径与上游缓存**：HTML 中仅中间件注入的 SDK 使用 `/~` 加密别名，上游原本的 `<script>`、`<link>`、`<img>` 等保持原始路径；静态资源及经编译的上游 JS 透传上游的 `Cache-Control`、`Expires`、`Vary`、`ETag`、`Last-Modified`、`If-None-Match`、`If-Modified-Since` 与 `304 Not Modified`。
 - **模块化 JS 检测（代码注入控制）**：11 个前端检测模块在 `data/config.yml` 的 `checks` 下独立开关（除 `cdp_port` 默认 `false` 外其余默认开启）。关闭的模块在构建期直接不 `import`、不写入打包产物，而非运行时布尔判断。
 - **业务 JS 保护**：内置基于字节码虚拟机的编译器（默认 `vmp`，可选 `standard` / `strong` / `layered`），并支持随机嵌套层数与可选源码反射模式。
@@ -87,7 +90,9 @@ go run ./cmd/proxy -config /path/to/config.yml
 | `store_type` | `"sqlite"` | 存储后端：`"sqlite"` 或 `"redis"` |
 | `sqlite_path` | `"data/guard.db"` | SQLite 数据库路径（自动创建父目录） |
 | `redis_url` | `"redis://127.0.0.1:6379/0"` | Redis 连接串（多实例需共用同一库） |
-| `js_ttl` | `"60s"` | JS 混淆产物刷新间隔与浏览器缓存时间（至少 `1s`） |
+| `js_ttl` | `"60s"` | 会话 SDK 绑定、浏览器缓存及业务 JS 缓存时长（至少 `1s`） |
+| `sdk_pool_size` | `16` | 每实例的 SDK 库存上限，允许 1～512 |
+| `sdk_workers` | `1` | 后台 SDK 编译进程数，允许 1～8，不能超过库存上限 |
 | `proxy_js` | `true` | 是否改写/编译上游 HTML 内联脚本与外链 JS（SRI 校验站点可设为 `false`） |
 | `js_require_cookie` | `true` | 透传/代理上游 JS 请求时是否要求携带已验证的 `GuardO`/`GuardP` Cookie（未通过时返回 `412`） |
 | `js_obfuscation` | `"vmp"` | 业务 JS 保护模式：`vmp`、`standard`、`strong`、`layered` |
@@ -130,6 +135,14 @@ node web/build.mjs --checks=navigator,antihook,cdp_port --outfile=public/guard.j
 # 或直接读取指定配置文件
 node web/build.mjs --config=data/config.yml --outfile=public/guard.js
 ```
+
+### SDK 预编译池
+
+启动时先生成两份（容量为 1 时生成一份），随后独立的 Node 进程并行补满库存。每次取出一份就释放一个编译空位，满池后暂停。编译失败按 1～30 秒退避重试。业务脚本有独立的编译队列。
+
+首次请求 SDK 时分配版本。SQLite 或 Redis 按会话缓存完整脚本，`js_ttl` 到期后再次请求会领取新版本。取出的脚本永不放回池中。分配时通过 `SetNX` 对脚本摘要去重，保留至少 8 小时或一个 `js_ttl`，取较长者。多实例应共享 Redis 并保持检测配置一致。同一会话跨实例同时首取时，以先写入的版本为准，其余丢弃。
+
+库存耗尽且没有命中会话缓存时，SDK 请求返回 `503` 和 `Retry-After: 1`，当前页面可能需要刷新。按突发期间预计新增的 SDK 领取数设置库存，按持续领取速率调整编译进程数。增大池只能容纳更多突发请求。估算内存时，除了库存和 Node 进程，还要计入存储后端在 `js_ttl` 内缓存的每份脚本。
 
 ## 测试与验证
 

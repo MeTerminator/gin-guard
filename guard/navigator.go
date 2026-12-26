@@ -23,7 +23,6 @@ const (
 
 const (
 	defaultRiskThreshold = 50
-	pendingPagePrefix    = "pending:"
 	maxVerifyBody        = 64 << 10
 	activityKeyPrefix    = "gin-guard:v1:activity:"
 	burstWindow          = 10 * time.Second
@@ -440,8 +439,9 @@ func (g *Guard) verifyChallenge(w http.ResponseWriter, r *http.Request, raw []by
 		return
 	}
 
-	next := pageState{Active: touchAndAppend(st.Active, "", wantDigest)}
-	if err := g.store.Set(r.Context(), pageKey, encodePageState(next), sessionLife); err != nil {
+	st.Pending = ""
+	st.Active = touchAndAppend(st.Active, "", wantDigest)
+	if err := g.store.Set(r.Context(), pageKey, encodePageState(st), sessionLife); err != nil {
 		reject(w, http.StatusServiceUnavailable)
 		return
 	}

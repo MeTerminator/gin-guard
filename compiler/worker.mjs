@@ -18,8 +18,8 @@ async function transform(job) {
   }
   if (job && typeof job === 'object' && job.bundle === true && job.name === 'guard.js') {
     const checks = job.checks !== undefined ? job.checks : enabledChecks
-    const bundled = await buildSDK(checks)
-    return obfuscate(bundled, profile === 'vmp' ? 'layered' : profile)
+    const bundled = await buildSDK(checks, job.variant)
+    return obfuscate(bundled, profile === 'vmp' ? 'layered' : profile, job.variant)
   }
   // 旧协议只发一段源码，继续使用原来的混淆器。新协议附加文件名以识别 SDK 和模块。
   const legacy = typeof job === 'string'
@@ -38,7 +38,8 @@ async function transform(job) {
   return obfuscate(source, profile === 'vmp' ? 'layered' : profile)
 }
 
-function obfuscate(source, mode) {
+function obfuscate(source, mode, variant = '') {
+  const options = variant ? parseInt(variant.slice(-4), 16) : 0
   // Go 侧限制了每个任务的运行时间。大型打包文件只跑一次轻量变换。
   const strong = mode !== 'standard' && Buffer.byteLength(source) <= maxStrongBytes
   const passes = strong && mode === 'layered' ? 3 : 1
@@ -51,7 +52,7 @@ function obfuscate(source, mode) {
         seed: randomInt(1, 2147483647),
         // 每个文件、每一层用独立前缀，防止同时加载的脚本覆盖彼此的辅助函数。
         identifiersPrefix: '_g' + randomBytes(5).toString('hex'),
-        identifierNamesGenerator: 'mangled-shuffled',
+        identifierNamesGenerator: options & 2 ? 'hexadecimal' : 'mangled-shuffled',
         compact: true,
         target: 'browser-no-eval',
         // 跨脚本 API、对象属性和模块导出必须保持原名。
@@ -66,12 +67,12 @@ function obfuscate(source, mode) {
         simplify: false,
         // 字符串池会重新排序、偏移下标并通过包装函数读取。Base64 只改变表示形式。
         stringArray: true,
-        stringArrayThreshold: inner ? 0.95 : 0.75,
+        stringArrayThreshold: (inner ? 0.95 : 0.75) + (options % 6) / 100,
         stringArrayEncoding: inner ? ['base64'] : [],
         stringArrayShuffle: true,
         stringArrayIndexShift: true,
-        stringArrayWrappersCount: inner ? 2 : 1,
-        stringArrayWrappersType: inner ? 'function' : 'variable',
+        stringArrayWrappersCount: (inner ? 2 : 1) + ((options >> 4) & 1),
+        stringArrayWrappersType: inner || (options & 64) ? 'function' : 'variable',
         stringArrayWrappersParametersMaxCount: inner ? 4 : 2
       })
       .getObfuscatedCode()

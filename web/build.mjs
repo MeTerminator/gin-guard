@@ -106,7 +106,7 @@ function buildWorkerSource(hasNav, hasFp) {
   return parts.join('')
 }
 
-export function generateRegistrySource(enabledChecks = ALL_CHECKS) {
+export function generateRegistrySource(enabledChecks = ALL_CHECKS, variant = '') {
   const list = normalizeChecks(enabledChecks)
   const has = (name) => list.includes(name)
   const hasNav = has('navigator')
@@ -116,7 +116,7 @@ export function generateRegistrySource(enabledChecks = ALL_CHECKS) {
   const imports = []
   const startCalls = []
   const pageHookCalls = []
-  const syncCollectors = []
+  const syncCollectors = Array(7).fill("null")
   const resultLines = []
 
   if (needWorker) {
@@ -129,23 +129,23 @@ export function generateRegistrySource(enabledChecks = ALL_CHECKS) {
   if (has('automation')) {
     imports.push("import { startAutomation, collectAutomation } from './automation.js'")
     startCalls.push('  startAutomation()')
-    syncCollectors.push('  collectAutomation(env, flags)')
+    syncCollectors[0] = 'collectAutomation'
   }
   if (has('emulation')) {
     imports.push("import { collectEmulation } from './emulation.js'")
-    syncCollectors.push('  collectEmulation(env, flags)')
+    syncCollectors[1] = 'collectEmulation'
   }
   if (has('devtools')) {
     imports.push("import { collectDevtools } from './devtools.js'")
-    syncCollectors.push('  collectDevtools(env, flags)')
+    syncCollectors[2] = 'collectDevtools'
   }
   if (has('antihook')) {
     imports.push("import { collectAntiHook } from './antihook.js'")
-    syncCollectors.push('  collectAntiHook(env, flags)')
+    syncCollectors[3] = 'collectAntiHook'
   }
   if (has('canvas')) {
     imports.push("import { collectCanvas } from './canvas.js'")
-    syncCollectors.push('  collectCanvas(env, flags)')
+    syncCollectors[4] = 'collectCanvas'
   }
   if (hasFp) {
     imports.push("import { collectFingerprint } from './fingerprint.js'")
@@ -161,16 +161,25 @@ export function generateRegistrySource(enabledChecks = ALL_CHECKS) {
   if (has('cdp_port')) {
     imports.push("import { probeDebugPort, collectCdpPort } from './cdp_port.js'")
     pageHookCalls.push('  probeDebugPort()')
-    syncCollectors.push('  collectCdpPort(env, flags)')
+    syncCollectors[5] = 'collectCdpPort'
   }
   if (has('anti_debug')) {
     imports.push("import { startAntiDebug, collectAntiDebug } from './anti_debug.js'")
     startCalls.push('  startAntiDebug()')
-    syncCollectors.push('  collectAntiDebug(env, flags)')
+    syncCollectors[6] = 'collectAntiDebug'
   }
 
   const lines = []
   lines.push('// 构建期按 config.yml 动态生成的检测注册表，未启用模块不会被导入。')
+  // 仅重排独立模块的声明，保留启动钩子的依赖顺序。
+  if (variant) {
+    for (let i = imports.length - 1; i > 0; i--) {
+      const j = parseInt(variant.slice(i * 2, i * 2 + 2), 16) % (i + 1)
+      const tmp = imports[i]
+      imports[i] = imports[j]
+      imports[j] = tmp
+    }
+  }
   lines.push(...imports)
   lines.push('')
   if (needWorker) {
@@ -200,7 +209,10 @@ export function generateRegistrySource(enabledChecks = ALL_CHECKS) {
     lines.push("  const ua = typeof env?.navigator?.userAgent === 'string' ? env.navigator.userAgent : ''")
     resultLines.push('  const out = { ua }')
   }
-  lines.push(...syncCollectors)
+  if (syncCollectors.some((name) => name !== 'null')) {
+    lines.unshift("import { runProbes } from './order.js'")
+    lines.push(`  runProbes([${syncCollectors.join(', ')}], env, flags)`)
+  }
   if (hasFp) {
     lines.push('  const fpReport = collectFingerprint(env, workerData, flags)')
     resultLines.push('  out.envFp = fpReport.envFp')
@@ -225,8 +237,9 @@ export function generateRegistrySource(enabledChecks = ALL_CHECKS) {
   return lines.join('\n')
 }
 
-export async function buildSDK(enabledChecks = ALL_CHECKS) {
-  const source = generateRegistrySource(enabledChecks)
+export async function buildSDK(enabledChecks = ALL_CHECKS, variant = '') {
+  if (variant && !/^[a-f0-9]{64}$/.test(variant)) throw Error('SDK 变体参数无效')
+  const source = generateRegistrySource(enabledChecks, variant)
   const virtualPlugin = {
     name: 'guard-checks-injector',
     setup(build) {
@@ -247,6 +260,7 @@ export async function buildSDK(enabledChecks = ALL_CHECKS) {
     entryPoints: [clientPath],
     bundle: true,
     format: 'iife',
+    minifySyntax: !!(parseInt(variant[0], 16) & 1),
     globalName: 'Guard',
     write: false,
     plugins: [virtualPlugin]

@@ -16,6 +16,12 @@ redis_url: "redis://127.0.0.1:6379/0"
 # JS 混淆产物的刷新间隔及浏览器缓存时长（Go duration 格式，至少 1s）
 js_ttl: "60s"
 
+# 每个实例预编译的 SDK 库存上限（1～512），启动预热最多 2 份，再由独立 Worker 补满
+sdk_pool_size: 16
+
+# 独立的后台 SDK 编译进程数（1～8，不能超过池容量），按可用 CPU 和内存调整
+sdk_workers: 1
+
 # 是否改写/编译上游的 HTML 内联脚本与外链 JS（使用 SRI 校验时可设为 false）
 proxy_js: true
 

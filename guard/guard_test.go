@@ -171,7 +171,7 @@ func TestEnvelope(t *testing.T) {
 			}
 			o := strings.Repeat("O", 43)
 			p.Client = strings.Repeat("P", 43)
-			if err := firstStore.Set(t.Context(), "gin-guard:v1:page:"+digest(o), digest(p.Client), time.Minute); err != nil {
+			if err := firstStore.Set(t.Context(), "gin-guard:v1:page:"+digest(o), testActivePage(p.Client), time.Minute); err != nil {
 				t.Fatal(err)
 			}
 			pathToken, token := sealEnvelope(t, &key.PublicKey, p, p.Time, nonceBytes[:])
@@ -413,6 +413,10 @@ func TestRiskScoringAndActivityRules(t *testing.T) {
 	}
 }
 
+func testActivePage(client string) string {
+	return encodePageState(pageState{Version: pageVersion, Plan: newSessionPlan(), Active: []string{digest(client)}})
+}
+
 func TestChallengeAttestation(t *testing.T) {
 	store := newTestSQLite(t)
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
@@ -422,12 +426,27 @@ func TestChallengeAttestation(t *testing.T) {
 	g := New(key, store)
 	g.SetNavigatorCheck(NavigatorStrict)
 
-	token, cookie, err := g.issue(t.Context(), "", false, true)
+	_, cookie, err := g.issue(t.Context(), "", false, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// pending 状态下，paired 必须返回 false。
-	_, _ = token, cookie
+	stateKey := "gin-guard:v1:page:" + digest(cookie.Value)
+	readState := func(ttl time.Duration) pageState {
+		t.Helper()
+		var raw string
+		var expires int64
+		if err := store.db.QueryRow("SELECT v, expires_at FROM guard_kv WHERE k = ?", stateKey).Scan(&raw, &expires); err != nil {
+			t.Fatal(err)
+		}
+		if remaining := time.Until(time.Unix(0, expires)); remaining > ttl || remaining < ttl-time.Minute {
+			t.Fatalf("会话剩余时间 %v，预期约 %v", remaining, ttl)
+		}
+		return parsePageState(raw)
+	}
+	pending := readState(challengeLife)
+	if !pending.Plan.valid() || pending.Pending == "" {
+		t.Fatal("挑战缺少派生方案或待验证摘要")
+	}
 	pageKey := make([]byte, 32)
 	rand.Read(pageKey)
 	ticketRaw, _ := json.Marshal(pageTicket{Owner: digest(cookie.Value), Expires: time.Now().Add(time.Minute).Unix(), Key: pageKey})
@@ -442,9 +461,10 @@ func TestChallengeAttestation(t *testing.T) {
 		return box.Seal(iv, iv, plain, []byte(verifyPath))
 	}
 
-	// 读取 pending:<digest(client)> 以取得正确的 client 值太麻烦；直接写一条已知 pending 记录测试。
+	// 用已知凭据替换待验证摘要，保留实际签发的方案。
 	client := strings.Repeat("C", 43)
-	if err := store.Set(t.Context(), "gin-guard:v1:page:"+digest(cookie.Value), pendingPagePrefix+digest(client), time.Minute); err != nil {
+	pending.Pending = digest(client)
+	if err := store.Set(t.Context(), stateKey, encodePageState(pending), challengeLife); err != nil {
 		t.Fatal(err)
 	}
 	reqCheck := httptest.NewRequest("GET", "/", nil)
@@ -469,8 +489,24 @@ func TestChallengeAttestation(t *testing.T) {
 		t.Fatalf("核验通过后应允许 paired：ok=%v err=%v", ok, err)
 	}
 
+	if active := readState(sessionLife); !bytes.Equal(active.Plan, pending.Plan) || active.Pending != "" {
+		t.Fatal("挑战激活时未保留原方案或未清除待验证摘要")
+	}
+	if _, _, err := g.issueFor(t.Context(), cookie.Value, client, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if next := readState(sessionLife); !bytes.Equal(next.Plan, pending.Plan) || len(next.Active) != 2 {
+		t.Fatal("导航时应复用方案并轮换凭据")
+	}
+	if _, err := store.db.Exec("UPDATE guard_kv SET expires_at = 0 WHERE k = ?", stateKey); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := store.Get(t.Context(), stateKey); err != nil || ok {
+		t.Fatal("过期后不应再读取到方案")
+	}
+
 	// 篡改环境提交 -> 403 且会话立即失效。
-	if err := store.Set(t.Context(), "gin-guard:v1:page:"+digest(cookie.Value), pendingPagePrefix+digest(client), time.Minute); err != nil {
+	if err := store.Set(t.Context(), "gin-guard:v1:page:"+digest(cookie.Value), encodePageState(pending), time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	badBody := encryptAttest(client, &navigatorReport{UA: "Mozilla/5.0", FP: "bad123", Flags: []string{"selenium_window_prop"}})
@@ -485,5 +521,23 @@ func TestChallengeAttestation(t *testing.T) {
 	}
 	if ok, err := g.paired(reqCheck); err != nil || ok {
 		t.Fatalf("被拦截后的会话应失效：ok=%v err=%v", ok, err)
+	}
+}
+
+func TestPageProtocolVersion(t *testing.T) {
+	plan := newSessionPlan()
+	token, _ := pageProgram(true, plan)
+	frame, err := base64.StdEncoding.DecodeString(token)
+	if err != nil || len(frame) < 3 || frame[0] != pageVersion {
+		t.Fatal("页面帧未标记当前协议版本")
+	}
+	for _, raw := range []string{
+		digest("old"), "pending:" + digest("old"), `{"a":["old"]}`,
+		encodePageState(pageState{Version: pageVersion - 1, Plan: plan, Active: []string{"old"}}),
+		encodePageState(pageState{Version: pageVersion, Active: []string{"old"}}),
+	} {
+		if st := parsePageState(raw); st.Pending != "" || len(st.Active) != 0 {
+			t.Fatal("不应接受旧协议或缺失方案的记录")
+		}
 	}
 }

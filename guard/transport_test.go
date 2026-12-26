@@ -46,7 +46,7 @@ func newTransportSite(t *testing.T) *transportSite {
 		client: strings.Repeat("P", 43),
 	}
 	// 这里预置一对已配对的 Cookie。页面挑战及其取钥过程另有独立断言。
-	if err := s.g.store.Set(t.Context(), "gin-guard:v1:page:"+digest(s.owner), digest(s.client), time.Minute); err != nil {
+	if err := s.g.store.Set(t.Context(), "gin-guard:v1:page:"+digest(s.owner), testActivePage(s.client), time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	// 这里只测 SDK 分发路径，直接装入两份相同的测试脚本，不启动 Node。
@@ -394,6 +394,7 @@ func (s *transportSite) checkPage(t *testing.T) {
 		req.AddCookie(cookies[0])
 		return serveTransport(s.routed, req)
 	}
+	expectTransportEmpty(t, serveTransport(s.routed, s.getRequest(sdk)), 412)
 	if sdkResp := fetch(sdk); sdkResp.Code != 200 || sdkResp.Body.String() != "sdk()" || !strings.Contains(sdkResp.Header().Get("Cache-Control"), "max-age=") {
 		t.Fatal("SDK 别名不可用或没有缓存")
 	}
@@ -463,7 +464,7 @@ func (s *transportSite) checkPage(t *testing.T) {
 			continue
 		}
 		aliasCount++
-		res := fetch(path)
+		res := serveTransport(s.routed, s.getRequest(path))
 		if res.Code != 200 || res.Body.String() != "sdk()" {
 			t.Fatalf("SDK 别名返回异常 %d %q", res.Code, res.Body.String())
 		}

@@ -153,7 +153,7 @@ func TestInlineFailureKeepsPageCookie(t *testing.T) {
 	g := &Guard{store: store}
 	const src = `<script>const =</script>`
 	o, p := strings.Repeat("o", 43), strings.Repeat("p", 43)
-	if err := store.Set(t.Context(), "gin-guard:v1:page:"+digest(o), digest(p), time.Minute); err != nil {
+	if err := store.Set(t.Context(), "gin-guard:v1:page:"+digest(o), testActivePage(p), time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	r := httptest.NewRequest("GET", "https://example.org/", nil)

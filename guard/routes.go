@@ -9,6 +9,7 @@ import (
 	"crypto/rsa"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -125,13 +126,30 @@ func (g *Guard) Routes(next http.Handler, assets *Assets) http.Handler {
 			case 'm':
 				g.pageKey(w, r, []byte(route[1:]))
 			case 's':
+				if owner := cookieValue(r, serverCookie); owner == "" || route[1:] != digest(owner) {
+					reject(w, http.StatusPreconditionFailed)
+					return
+				}
 				if assets == nil {
 					reject(w, 404)
 					return
 				}
 				r.URL.Path, r.URL.RawPath = "/assets/guard.js", ""
 				r.RequestURI = r.URL.RequestURI()
-				assets.ServeHTTP(w, r)
+				if assets.pool != nil {
+					raw, ok, err := g.store.Get(r.Context(), "gin-guard:v1:page:"+route[1:])
+					if err != nil {
+						reject(w, 503)
+						return
+					}
+					if !ok || parsePageState(raw).Version != pageVersion {
+						reject(w, 412)
+						return
+					}
+					assets.serveSessionSDK(w, r, g.store, route[1:])
+				} else {
+					assets.ServeHTTP(w, r)
+				}
 			case 'a':
 				u, ok := localTarget(route[1:])
 				if !ok || !assetPath(u.Path) {
@@ -178,7 +196,8 @@ func (g *Guard) pageKey(w http.ResponseWriter, r *http.Request, raw []byte) {
 
 type pageMarkup struct {
 	name, content, sdk string
-	afterTitle         bool
+	placement          uint32
+	randomize          bool
 }
 
 // 每次导航重新生成页面密钥。密文只装载启动参数，不改变标题或站点的 CSP。
@@ -206,7 +225,8 @@ func (g *Guard) pageMarkup(r *http.Request, token, owner string) (pageMarkup, er
 		return pageMarkup{}, err
 	}
 	sealed := box.Seal(nil, nil, message, []byte(name))
-	return pageMarkup{name: name, content: base64.StdEncoding.EncodeToString(sealed), sdk: g.assetAlias(r.Host, "s"), afterTitle: true}, nil
+	placement := sha256.Sum256([]byte("placement/" + owner))
+	return pageMarkup{name: name, content: base64.StdEncoding.EncodeToString(sealed), sdk: g.assetAlias(r.Host, "s"+digest(owner)), randomize: true, placement: binary.BigEndian.Uint32(placement[:4])}, nil
 }
 
 // 在短缓存期内复用同一资源 URL。随机化每次页面的地址会令浏览器缓存失效。

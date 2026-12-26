@@ -19,6 +19,7 @@ import (
 
 const (
 	challengeCSP  = "default-src 'none'; script-src 'self'; connect-src 'self'; frame-src 'self' about:; worker-src 'self' blob:; child-src 'self' blob:; base-uri 'none'; frame-ancestors 'self'"
+	pageVersion   = 4
 	serverCookie  = "GuardO"
 	pageCookie    = "GuardP"
 	sessionLife   = 8 * time.Hour
@@ -27,25 +28,18 @@ const (
 )
 
 type pageState struct {
-	Active  []string `json:"a,omitempty"`
-	Pending string   `json:"p,omitempty"`
+	Version int         `json:"version"`
+	Plan    sessionPlan `json:"plan"`
+	Active  []string    `json:"a,omitempty"`
+	Pending string      `json:"p,omitempty"`
 }
 
 func parsePageState(raw string) pageState {
-	if raw == "" || raw == "blocked" {
+	var st pageState
+	if json.Unmarshal([]byte(raw), &st) != nil || st.Version != pageVersion || !st.Plan.valid() {
 		return pageState{}
 	}
-	if strings.HasPrefix(raw, "{") {
-		var st pageState
-		if json.Unmarshal([]byte(raw), &st) == nil {
-			return st
-		}
-		return pageState{}
-	}
-	if p, ok := strings.CutPrefix(raw, pendingPagePrefix); ok {
-		return pageState{Pending: p}
-	}
-	return pageState{Active: []string{raw}}
+	return st
 }
 
 func encodePageState(st pageState) string {
@@ -79,7 +73,7 @@ func touchAndAppend(active []string, keep, next string) []string {
 	return out
 }
 
-// 浏览器先收到 O，执行 meta 中的字节码后才会写入 P。存储层只保存摘要。
+// 浏览器先收到 O，执行 meta 中的字节码后才会写入 P。存储层保存会话方案与凭据摘要。
 // 同一 O 会话保留最近 maxPageTokens 个有效 P，兼容查看源代码、刷新、多标签与后退。
 func digest(value string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(value))) }
 
@@ -118,27 +112,36 @@ func (g *Guard) issueFor(ctx context.Context, o, currentP string, secure, challe
 		o = base64.RawURLEncoding.EncodeToString(b[:])
 	}
 	key := "gin-guard:v1:page:" + digest(o)
-	meta, p := pageProgram(challenge)
+	var st pageState
+	if !challenge {
+		raw, ok, err := g.store.Get(ctx, key)
+		if err != nil {
+			return "", nil, err
+		}
+		if ok {
+			st = parsePageState(raw)
+		}
+	}
+	if !st.Plan.valid() {
+		st = pageState{Version: pageVersion, Plan: newSessionPlan()}
+	}
+	meta, p := pageProgram(challenge, st.Plan)
 	pDigest := digest(p)
 	ttl := sessionLife
-	var st pageState
 	if challenge {
 		ttl = challengeLife
 		if g.challengeVerifyRequired() {
-			st = pageState{Pending: pDigest}
+			st.Pending = pDigest
 		} else {
-			st = pageState{Active: []string{pDigest}}
+			st.Active = []string{pDigest}
 		}
 	} else {
-		var existing pageState
-		if raw, ok, err := g.store.Get(ctx, key); err == nil && ok {
-			existing = parsePageState(raw)
-		}
 		keep := ""
 		if currentP != "" {
 			keep = digest(currentP)
 		}
-		st = pageState{Active: touchAndAppend(existing.Active, keep, pDigest)}
+		st.Pending = ""
+		st.Active = touchAndAppend(st.Active, keep, pDigest)
 	}
 	err := g.store.Set(ctx, key, encodePageState(st), ttl)
 	c := &http.Cookie{Name: serverCookie, Value: o, Path: "/", HttpOnly: true, Secure: secure, SameSite: http.SameSiteLaxMode, MaxAge: int(sessionLife.Seconds())}

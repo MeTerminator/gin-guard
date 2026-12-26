@@ -2,6 +2,8 @@ package guard
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log"
@@ -66,9 +68,10 @@ func mergeEnv(base, overrides []string) []string {
 // scriptInput 通过一行 JSON 传给 Worker。name 仅用于区分脚本类型，
 // Node 不会根据它打开文件。上游传 URL 路径（如 /app.mjs），本地传相对路径。
 type scriptInput struct {
-	Name   string `json:"name"`
-	Source string `json:"source,omitempty"`
-	Bundle bool   `json:"bundle,omitempty"`
+	Name    string `json:"name"`
+	Source  string `json:"source,omitempty"`
+	Bundle  bool   `json:"bundle,omitempty"`
+	Variant string `json:"variant,omitempty"`
 }
 
 func (w *worker) start(ctx context.Context) error {
@@ -119,7 +122,13 @@ func (w *worker) build(ctx context.Context, name, source string) (string, error)
 }
 
 func (w *worker) buildSDK(ctx context.Context) (string, error) {
-	return w.run(ctx, scriptInput{Name: "guard.js", Bundle: true})
+	var seed [32]byte
+	rand.Read(seed[:])
+	code, err := w.run(ctx, scriptInput{Name: "guard.js", Bundle: true, Variant: hex.EncodeToString(seed[:])})
+	if err == nil && code == "" {
+		return "", errors.New("SDK 编译结果为空")
+	}
+	return code, err
 }
 
 func (w *worker) run(ctx context.Context, job scriptInput) (string, error) {

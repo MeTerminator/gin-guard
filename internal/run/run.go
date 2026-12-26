@@ -83,7 +83,7 @@ func Start(cfg Config, routes func(*guard.Guard, *guard.Assets) (http.Handler, e
 	if err != nil {
 		return err
 	}
-	assets, err := guard.NewAssets(ctx, nil, filepath.Join("compiler", "worker.mjs"), ttl, cfg.WorkerEnv()...)
+	assets, err := guard.NewAssetsWithPool(ctx, nil, filepath.Join("compiler", "worker.mjs"), ttl, cfg.SDKPoolSize, cfg.SDKWorkers, cfg.WorkerEnv()...)
 	if err != nil {
 		return fmt.Errorf("准备 JS 失败（请确认已执行 npm ci）：%w", err)
 	}

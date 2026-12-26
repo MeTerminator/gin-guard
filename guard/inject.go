@@ -31,6 +31,7 @@ func injectHTML(src []byte, tags pageMarkup, r *http.Request) ([]byte, error) {
 	out = append(out, src[:offset]...)
 	z := xhtml.NewTokenizer(bytes.NewReader(body))
 	insertAt := -1
+	var positions []int
 	var nonce string
 	var templateDepth int
 	var skipSDK, inTitle bool
@@ -95,10 +96,19 @@ func injectHTML(src []byte, tags pageMarkup, r *http.Request) ([]byte, error) {
 		// 保留开头的 charset、CSP 等 meta，在 base 改写 URL 和业务脚本执行前插入。
 		// 仅中间件注入的 SDK 使用加密别名，上游 HTML 中的非注入静态资源保持原始路径。
 		if insertAt < 0 {
-			// 让浏览器先读完原始标题，再等待同步 SDK。没有标题时仍在第一段
-			// 业务脚本前安装。旧 InjectHTML 的插入位置保持不变。
-			if tags.afterTitle && kind == xhtml.StartTagToken && tag.Data == "title" {
-				inTitle = true
+			// 加密 meta 和同步脚本始终相邻。仅在 head 前导区的完整标签之间选点。
+			if tags.randomize && !inTitle && (kind == xhtml.StartTagToken || kind == xhtml.SelfClosingTagToken) {
+				switch tag.Data {
+				case "title":
+					positions = append(positions, len(out))
+					inTitle = true
+				case "meta":
+					if tagAttr(tag, "charset") != "" || tagAttr(tag, "http-equiv") != "" {
+						positions = positions[:0]
+					} else {
+						positions = append(positions, len(out))
+					}
+				}
 			}
 			if !inTitle && !headPreamble(kind, tag.Data, raw) {
 				insertAt = len(out)
@@ -111,6 +121,10 @@ func injectHTML(src []byte, tags pageMarkup, r *http.Request) ([]byte, error) {
 	}
 	if insertAt < 0 {
 		insertAt = len(out)
+	}
+	if len(positions) > 0 {
+		positions = append(positions, insertAt)
+		insertAt = positions[int(tags.placement%uint32(len(positions)))]
 	}
 	out = append(out, src[offset:]...)
 

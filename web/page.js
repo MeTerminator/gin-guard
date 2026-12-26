@@ -1,5 +1,7 @@
 import { collectFullEnv, installPageHooks } from './checks/registry.js'
 
+import { setProbeOrder } from './checks/order.js'
+
 export const routes = { key: '', ready: Promise.resolve(), challenge: false }
 
 // 专用的页面挑战解释器。它只能操作字节，不能解释 JavaScript 或访问页面。
@@ -28,7 +30,7 @@ function unpack(frame) {
   return data
 }
 
-// 内层是栈机。先压入操作数，算出一个字节再输出，最终得到 32 字节的 P。
+// 内层是栈机。先压入操作数，算出一个字节再输出，v4 输出 32 字节的种子。
 function runStack(code) {
   const [push, xor, add, emit] = code
   const stack = [],
@@ -42,10 +44,32 @@ function runStack(code) {
     else throw Error('未知的栈指令')
   }
   if (stack.length || bytes.length !== 32) throw Error('页面指令不完整')
+  return Uint8Array.from(bytes)
+}
+
+function encodeClient(bytes) {
   return btoa(String.fromCharCode(...bytes))
     .replaceAll('+', '-')
     .replaceAll('/', '_')
     .replace(/=+$/, '')
+}
+
+// 与 guard/program.go 同步。仅允许固定的 SHA-2 算法和三段输入的排列。
+async function deriveClient(seed, rounds) {
+  const hashes = ['SHA-256', 'SHA-384', 'SHA-512']
+  const orders = ['012', '021', '102', '120', '201', '210']
+  const fields = [seed.slice(0, 16), seed.slice(16), new TextEncoder().encode('gin-guard/GuardP/v4')]
+  for (const op of rounds) {
+    if (op >= 18) throw Error('页面摘要指令无效')
+    const input = new Uint8Array(32 + fields[2].length)
+    let offset = 0
+    for (const index of orders[op % 6]) {
+      input.set(fields[index], offset)
+      offset += fields[index].length
+    }
+    fields[2] = new Uint8Array(await crypto.subtle.digest(hashes[Math.floor(op / 6)], input))
+  }
+  return fields[2].subarray(0, 32)
 }
 
 // 多个标签页共享 Cookie，每次加密时重新读取，不能缓存首次打开页面时的值。
@@ -94,7 +118,7 @@ async function openPage(meta) {
     envelope.subarray(12)
   )
   const [program, keyPath, verifyPath] = JSON.parse(new TextDecoder().decode(plain))
-  if (!validAlias(keyPath) || (verifyPath !== undefined && !validAlias(verifyPath))) {
+  if (!validAlias(keyPath) || !validAlias(verifyPath)) {
     throw Error('页面地址无效')
   }
   routes.key = keyPath
@@ -109,9 +133,7 @@ export function bootstrap() {
     routes.ready.catch(() => console.error('页面验证失败，请刷新页面'))
     return 'ready'
   }
-  // 独立调用旧版 InjectHTML 时可继续使用原有的三参数接入方式。
-  const legacy = document.querySelector('meta[name="guard-page"]')
-  return legacy ? accept(legacy.content) : 'absent'
+  return 'absent'
 }
 
 async function attestChallenge(keyBytes, verifyPath, client) {
@@ -147,15 +169,19 @@ async function attestChallenge(keyBytes, verifyPath, client) {
 
 async function accept(token, keyBytes, verifyPath) {
   const frame = Uint8Array.from(atob(token), (c) => c.charCodeAt(0))
-  if (frame.length > 2048 || frame.length < 3) throw Error('页面协议版本不匹配')
-  const depth = frame[0] === 1 ? 3 : frame[2]
-  if ((frame[0] !== 1 && frame[0] !== 2) || depth < 1 || depth > 10) throw Error('页面层数无效')
-  let code = frame.subarray(frame[0] === 1 ? 2 : 3)
+  const [version, challenge, depth] = frame
+  if (version !== 4 || frame.length > 2048 || frame.length < 3) throw Error('页面协议版本不匹配')
+  if (challenge > 1 || depth < 5 || depth > 10) throw Error('页面帧无效')
+  let code = frame.subarray(3)
   for (let i = 1; i < depth; i++) code = unpack(code)
-  const client = runStack(code)
-  const isChallenge = frame[1] === 1
+  const size = code[0]
+  if (size < 11 || size > 15 || code.length !== 1 + size + 4 + 32 * 9) throw Error('页面方案无效')
+  setProbeOrder(code.slice(1, 8))
+  const seed = runStack(code.subarray(1 + size))
+  const client = encodeClient(await deriveClient(seed, code.subarray(8, 1 + size)))
+  const isChallenge = challenge === 1
   routes.challenge = isChallenge
-  if (isChallenge && verifyPath && keyBytes) {
+  if (isChallenge) {
     // 412 阶段先完成环境核验并激活 GuardP；失败时不写 Cookie 也不刷新页面。
     await attestChallenge(keyBytes, verifyPath, client)
   }
